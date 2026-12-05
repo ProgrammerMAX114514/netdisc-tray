@@ -1,0 +1,97 @@
+name: Bug report
+description: Report a problem with netdisc-tray
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. The commit, the Windows version and the
+        diagnostics output usually identify the cause quickly.
+
+        **Do not paste MAC addresses, SSIDs, IP addresses, host names or account
+        names.** The tool is built not to log them; keep it that way in the issue.
+
+        **Security problems must not be reported here.** Use the private advisory
+        link on the new issue page instead, as described in `SECURITY.md`.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: A release tag, or the short commit hash when running from source.
+      placeholder: 0.1.0, or a short commit hash such as 06119ba
+    validations:
+      required: true
+
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+        - Windows Server
+        - Other (describe it below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Tray icon or menu
+        - Adapter classification
+        - Diagnostics (selftest)
+        - Logging
+        - Build or CI
+        - Documentation
+    validations:
+      required: true
+
+  - type: dropdown
+    id: elevated
+    attributes:
+      label: Was the process elevated?
+      description: The tray application requires administrator rights; the selftest runs unelevated.
+      options:
+        - Yes (administrator)
+        - No (normal user)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, in order, and how often does it happen?
+      placeholder: |
+        1. Start NetDiscTray.exe
+        2. Open the tray menu
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics output
+      description: Paste the output of the selftest, redacted as described above.
+      render: text
+      placeholder: dotnet run --project tools/NetDisc.Selftest
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log excerpt
+      description: The newest lines from %LOCALAPPDATA%\NetDiscTray\logs, redacted.
+      render: text

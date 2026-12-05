@@ -1,0 +1,59 @@
+name: Feature request
+description: Propose a capability or a behaviour change
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first, then the behaviour you want. Proposals that
+        change network state need a clear failure story: what happens when the
+        operation fails halfway, and how the machine gets back online.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that the tool does not support today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: What should the tool do, from the user's point of view?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: privilege
+    attributes:
+      label: Does it need administrator rights?
+      options:
+        - Yes
+        - No
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: failure
+    attributes:
+      label: Failure and recovery
+      description: For anything that changes network or device state, what should happen on failure, and how is connectivity restored?
+      placeholder: If step 2 fails, the adapters already disabled are re-enabled and the state journal keeps the rest for the next start.
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other tools, settings or workarounds you tried, and why they are not enough.
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: This keeps the single purpose of the tool (disconnect and reconnect physical adapters) rather than turning it into a general network manager.
+          required: true
