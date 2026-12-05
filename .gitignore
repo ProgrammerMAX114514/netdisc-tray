@@ -5,10 +5,17 @@
 build/
 build-*/
 out/
+bin/
+obj/
+artifacts/
+dist/
+TestResults/
 
 # Local editor and OS files
+.vs/
 .vscode/
 .idea/
+*.user
 *.swp
 Thumbs.db
 Desktop.ini
