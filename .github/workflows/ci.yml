@@ -1,5 +1,12 @@
 # CI for the PR review standard. The job names must stay identical to the
 # contexts array in .workbuddy/branch-protection.json.
+#
+# Actions are referenced by their current major line. Node.js 20 was retired on
+# hosted runners, so every action here must run on Node.js 24 or later:
+# checkout v5+, setup-dotnet v6+, cache v6+, upload-artifact v7+,
+# setup-python v6+. Commit SHA pins are deliberately not used: dependency
+# updates are manual in this repository (Dependabot commits are unsigned), so a
+# SHA pin would rot silently instead of picking up patch releases.
 name: CI
 
 on:
@@ -28,15 +35,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install the pinned SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.401'
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', '**/*.csproj') }}
@@ -65,7 +72,7 @@ jobs:
           --json artifacts/selftest.json
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: netdisc-tray-win-x64
           path: artifacts/
@@ -77,10 +84,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install the pinned SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.401'
 
@@ -98,10 +105,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 

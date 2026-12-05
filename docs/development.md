@@ -41,6 +41,23 @@ Source, comments, user visible strings and workflow files stay English and
 ASCII. User visible strings live in `src/NetDisc.App/Strings.cs` so a later move
 to satellite resources stays mechanical.
 
+## Actions versions
+
+Workflows reference the current major line of each action. Hosted runners have
+retired Node.js 20, so the minimum supported majors are `checkout` v5,
+`setup-dotnet` v6, `cache` v6, `upload-artifact` v7 and `setup-python` v6.
+Raising a major is a separate `ci:` change, and the run must be annotation free
+afterwards:
+
+```
+gh api repos/<owner>/<repo>/actions/runs/<run-id>/jobs --jq '.jobs[] | "\(.id) \(.name)"'
+gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message'
+```
+
+Commit SHA pins are not used. Dependabot is disabled because its commits cannot
+carry a GPG signature, so a SHA pin would decay without any update path; a major
+tag keeps patch releases flowing while staying reviewable in the diff.
+
 ## Diagnostics
 
 ```

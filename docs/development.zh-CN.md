@@ -36,6 +36,22 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 --self-c
 源码、注释、界面文案与工作流一律英文 ASCII。界面文案集中在
 `src/NetDisc.App/Strings.cs`，后续迁到资源文件时是机械改动。
 
+## Action 版本
+
+工作流引用各 action 的当前主版本线。托管运行器已退役 Node.js 20，因此最低支持的
+主版本为 `checkout` v5、`setup-dotnet` v6、`cache` v6、`upload-artifact` v7、
+`setup-python` v6。升级主版本必须单独走 `ci:` 变更，且升级后的运行不得再产生
+注解：
+
+```
+gh api repos/<owner>/<repo>/actions/runs/<run-id>/jobs --jq '.jobs[] | "\(.id) \(.name)"'
+gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message'
+```
+
+不使用 commit SHA 固定。仓库禁用了 Dependabot（其提交无法附带 GPG 签名），SHA 固定
+只会随时间腐化而没有更新通道；主版本标签既能让补丁版本持续进入，又能在 diff 中
+接受审核。
+
 ## 诊断
 
 ```
