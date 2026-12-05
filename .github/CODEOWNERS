@@ -1,0 +1,12 @@
+# Code owners for automatic review requests.
+#
+# BuddyPRReviewer is the independent reviewer account with write access to
+# this repository. It is not the account that authors changes, so GitHub
+# accepts its approval; an account cannot approve its own pull request.
+#
+# This file only takes effect once it is on the default branch. The pull
+# request that introduces it must be approved by hand.
+#
+# For a team, replace the account with @org/team.
+
+* @BuddyPRReviewer

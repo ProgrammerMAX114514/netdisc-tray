@@ -1,0 +1,15 @@
+# WorkBuddy collaboration metadata is a project asset, but is not versioned.
+.workbuddy/
+
+# Build outputs
+build/
+build-*/
+out/
+
+# Local editor and OS files
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store

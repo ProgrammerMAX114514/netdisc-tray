@@ -1,0 +1,85 @@
+# CI skeleton for the PR review standard.
+#
+# INACTIVE: only workflow_dispatch is enabled. The build, test and analyze
+# commands are not defined yet because the project scope is still pending.
+# Each TODO step fails loudly instead of reporting a false green.
+#
+# Before enabling:
+#   1. Replace every TODO command.
+#   2. Add 'push' (main) and 'pull_request' triggers.
+#   3. Keep each job name identical to the contexts array in
+#      .workbuddy/branch-protection.json.
+name: CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and smoke test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build
+        shell: pwsh
+        run: |
+          Write-Error "TODO: define the project build command."
+          exit 1
+
+      - name: Test
+        shell: pwsh
+        run: |
+          Write-Error "TODO: define the project test command."
+          exit 1
+
+  analyze:
+    name: Static analysis
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Static analysis
+        shell: pwsh
+        run: |
+          Write-Error "TODO: define the analyzer command, or delete this job and its context."
+          exit 1
+
+  text-hygiene:
+    name: Text hygiene
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Check text rules
+        shell: bash
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+
+          files = subprocess.check_output(["git", "ls-files"], text=True).split()
+          problems = []
+          for name in files:
+              with open(name, "rb") as handle:
+                  data = handle.read()
+              if any(byte > 127 for byte in data):
+                  problems.append(("non-ascii", name))
+              if data and not data.endswith(b"\n"):
+                  problems.append(("no-final-newline", name))
+              if b" \n" in data or b"\t\n" in data:
+                  problems.append(("trailing-whitespace", name))
+
+          for kind, name in problems:
+              print("{}: {}".format(kind, name))
+          sys.exit(1 if problems else 0)
+          PY
