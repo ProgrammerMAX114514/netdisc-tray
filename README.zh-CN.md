@@ -1,49 +1,92 @@
 # netdisc-tray
 
-Windows 系统托盘常驻的断网工具：禁用全部物理网络适配器实现断网，恢复时只启用
-本次被它禁用的适配器。
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![CI](https://github.com/ProgrammerMAX114514/netdisc-tray/actions/workflows/ci.yml/badge.svg)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue)
+![Language](https://img.shields.io/badge/language-C%23%20%2F%20.NET%2010-blue)
 
-双击托盘图标切换，右键唤出菜单。
+[English](README.md) | 简体中文
 
-当前状态：托盘外壳、网卡分类与只读诊断已完成，切换逻辑在下一个变更中实现；
-计划见 `docs/architecture.zh-CN.md`。
+> [!IMPORTANT]
+> 本项目由 AI 生成，尚未经过充分审查。该工具会以管理员权限禁用网络适配器，一个缺陷
+> 就可能让机器离线。在依赖它之前，请阅读代码，或在可回滚的虚拟机快照中试用。
+>
+> 作者不对使用本软件产生的任何后果负责或承担赔偿责任，详见 [NOTICE](NOTICE) 与
+> [LICENSE](LICENSE)。
 
-## 行为说明
+当前版本：**0.1.0**，尚未发布，还没有任何标签。
 
-- 范围：全部物理网卡（Wi-Fi、以太网、USB）。Hyper-V、VMware、VirtualBox、
-  VPN 客户端、容器运行时、Npcap、蓝牙 PAN 等虚拟适配器一律排除。
-- 语义：禁用适配器等价拔网线。Wi-Fi 恢复时需重新关联，通常需要数秒。
-- 恢复：在动第一块网卡之前先记录本次禁用的网卡；进程被结束后，下次启动会
-  自动启用它们。断网是运行期模式，不是持久配置。
-- 权限：禁用适配器需要管理员权限，因此程序启动时申请一次提权。
-- 远程会话：断网会切断远程桌面连接，因此默认拒绝执行，需显式允许。
+`netdisc-tray` 是 Windows 系统托盘工具：通过禁用物理网络适配器让机器断网，恢复时
+只启用本次被它禁用的适配器。禁用适配器等价于拔掉网线——接口会消失，其 IPv4 与 IPv6
+地址一并失去；Wi-Fi 恢复时需要重新关联。
+
+设计中的交互是双击托盘图标切换、右键唤出菜单。当前代码树里还没有切换逻辑，请以
+[当前状态](#%E5%BD%93%E5%89%8D%E7%8A%B6%E6%80%81)一节为准。
+
+## 当前状态
+
+| 领域 | 状态 |
+| --- | --- |
+| 托盘宿主、单实例守卫、滚动日志 | 已实现 |
+| 适配器分类（物理与虚拟的区分） | 已实现 |
+| 只读诊断（`tools/NetDisc.Selftest`） | 已实现 |
+| 通过 `netsh` 断网与恢复 | 计划中 |
+| 状态日志与启动对账 | 计划中 |
+| 命令行 `--status`、`--plan`、`--list-adapters` | 计划中 |
+| 通过计划任务开机自启 | 计划中 |
+| 发布流水线与签名标签 | 计划中 |
+
+在切换功能落地之前，托盘菜单只有诊断项：打开日志目录、退出。`main` 上刻意不放
+半成品的切换入口。
+
+## 功能
+
+目前可用：
+
+- **宁可漏判，也不误伤。** 回环与隧道接口、虚拟适配器描述（Hyper-V、VMware、
+  VirtualBox、TAP、Wintun、WireGuard、Tailscale、ZeroTier、Npcap、Docker、WSL、
+  蓝牙 PAN、Wi-Fi Direct）、非硬件类 PnP 枚举器，以及 WMI 标记为非物理的设备一律
+  排除。证据不足时跳过该适配器，而不是禁用。
+- **已禁用的设备仍然可见。** 枚举合并了操作系统视图与 WMI 设备视图，因此当前被
+  禁用的设备依然能被报告，后续也才能被重新启用。
+- **诊断不改变任何状态。** 自检只做枚举、分类与序列化，退出码有明确定义，可在 CI
+  运行器上安全执行。
+- **日志不含个人信息。** 只有时间戳、事件名、适配器连接名、分类原因与耗时；不记录
+  MAC 地址、SSID、IP 地址、主机名或用户名。
+
+后续顺序：带回滚的切换、按状态日志启动对账、托盘切换及其忙碌/错误状态、开机自启，
+最后是发布流水线。
 
 ## 系统要求
 
 - Windows 10 或 Windows 11，x64。
-- 管理员权限。
-- 使用发布的单文件版本时无需安装 .NET 运行时。
+- 运行托盘程序需要管理员权限；分类与自检不需要提权。
+- 构建需要 .NET SDK 10.0.401。发布版本计划为自包含，用户侧无需安装运行时。
 
-## 构建与测试
+## 构建
 
 ```
 dotnet restore NetDisc.slnx
 dotnet build NetDisc.slnx -c Release --no-restore
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/publish
+```
+
+SDK 版本由 `global.json` 固定，版本不符时直接失败，不会静默换用其它版本。警告即
+错误，IDE 与 CI 一致。
+
+当前单文件产物约 103 MB。WinForms 不支持 IL 裁剪，这个体积就是运行时本身；单文件
+压缩正在评估中。
+
+## 测试与静态检查
+
+```
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
 ```
 
-SDK 版本由 `global.json` 固定，版本不符时构建直接失败，不会静默换用其它版本。
-
-## 目录结构
-
-- `src/NetDisc.Core`：网卡模型、分类、切换、状态日志、日志与诊断，不依赖
-  WinForms。
-- `src/NetDisc.App`：托盘宿主、图标绘制、菜单、计划任务注册。
-- `tests/NetDisc.Core.Tests`：纯逻辑单元测试。
-- `tools/NetDisc.Selftest`：只读诊断工具，可在 CI 运行器上安全执行。
-- `docs/`：架构、开发与运维说明，英文版与 `.zh-CN.md` 中文版并列。
+单元测试覆盖整张分类判定表，包括最容易判错的几类：以 Ethernet 上报的蓝牙 PAN、带
+硬件地址的 Wi-Fi Direct、`ROOT\` 软件适配器，以及 WMI 不应答时的降级路径。
 
 ## 诊断
 
@@ -51,12 +94,52 @@ SDK 版本由 `global.json` 固定，版本不符时构建直接失败，不会�
 dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 ```
 
-退出码：`0` 成功；`2` 枚举失败；`3` 要求存在物理网卡但未找到；`4` 未预期异常。
-该工具不会改变任何网络状态。
+输出逐个列出接口的 `keep` 或 `skip`、排除原因与置信度。退出码：`0` 成功；`2` 枚举
+失败；`3` 要求物理网卡但未找到；`4` 未预期异常。
 
-## 仓库规则
+不要在托管 CI 运行器上使用 `--require-physical`：那类机器是虚拟机，网卡挂在 `VMBUS`
+总线上，按设计会被分类器排除。
 
-首次提交前请阅读 `CONTRIBUTING.md`。所有变更走 PR，需要独立审核、必需状态检查
-与 GPG 签名的提交。
+## 工作原理
 
-采用 Apache License 2.0，详见 `LICENSE` 与 `NOTICE`。
+分类是针对一个小型事实记录的纯函数，按固定顺序求值且排除优先：接口类型、描述关键词、
+PnP 是否存在、PnP 枚举器（`PCI`、`USB`、`SD`）、WMI 物理标记，最后才用硬件地址兜底。
+完整判定表见 [docs/architecture.zh-CN.md](docs/architecture.zh-CN.md)。
+
+切换将逐卡执行 `netsh interface set interface name=<名称> admin=disabled`，使用参数
+数组并带超时；随后复核实际状态，而不是只信退出码。netsh 的本地化输出永不解析。状态
+日志在触碰第一块网卡之前写入，下次启动会启用所有被它禁用的网卡，因此进程被杀也不会
+把机器留在离线状态。
+
+## 目录结构
+
+```
+src/NetDisc.Core        适配器模型、分类、切换、日志、滚动日志、诊断；不依赖 WinForms
+src/NetDisc.App         托盘宿主、运行时绘制图标、菜单、清单
+tests/                  纯逻辑单元测试
+tools/NetDisc.Selftest  只读诊断
+tools/text_hygiene.py   仓库文本门禁
+docs/                   架构与开发说明，英文与中文并列
+```
+
+## 安装与卸载
+
+计划中。目标是 `%ProgramFiles%\NetDiscTray` 加一个最高权限的登录计划任务；注册任务
+前会校验可执行文件路径，因为指向用户可写目录的最高权限任务等于提权漏洞。当前代码树
+不安装任何东西：发布的可执行文件放在哪里就从哪里运行。
+
+## 安全
+
+报告问题前请先读 [SECURITY.md](SECURITY.md)。要点：通过 Security 页签私下报告，不要
+开公开 issue。该工具以管理员权限运行、会禁用适配器，并在远程桌面会话中默认拒绝执行。
+没有遥测，也没有自动更新。
+
+## 参与贡献
+
+请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。所有变更走 PR，需要独立审核、三项必需
+检查与 GPG 签名提交；分支规则是强制执行的，不是建议。社区期望见
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，变更历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 许可
+
+Apache License 2.0，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
