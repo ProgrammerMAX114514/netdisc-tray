@@ -18,8 +18,10 @@ AI-GENERATED SOFTWARE NOTICE
 This project is generated with AI assistance. The code has not been extensively
 reviewed or tested. Scrutinise it before running it on a machine you depend on.
 
-The software disables physical network adapters and runs with administrator
-rights. The author provides it "AS IS" and is not responsible or liable for any
+The software is designed to disable physical network adapters and runs with
+administrator rights. The switching code is not part of the initial tree, but
+once it lands a defect there could cut a machine off the network. The author
+provides it "AS IS" and is not responsible or liable for any
 consequence, damage or loss of any kind arising from its use, including loss of
 network connectivity or the inability to reach the machine remotely. See the
 LICENSE file for the full Apache License 2.0 terms, including the warranty

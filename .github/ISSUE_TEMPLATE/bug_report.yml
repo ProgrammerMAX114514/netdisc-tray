@@ -20,7 +20,7 @@ body:
     attributes:
       label: Version or commit
       description: A release tag, or the short commit hash when running from source.
-      placeholder: d63183e, or 0.1.0 when a release exists
+      placeholder: 0.1.0, or a short commit hash such as 06119ba
     validations:
       required: true
 

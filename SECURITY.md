@@ -25,40 +25,54 @@ private security advisory. Please include:
 Acknowledgement is best effort within 7 days. A fix or a documented mitigation
 normally follows within 30 days; the advisory is published once a fix ships.
 
-## Blast radius
+## What the current tree does
 
-This tool deliberately changes system state, so a defect is more damaging than
-in a read-only utility. Be aware of the following before installing it:
+The code in `main` does not change network state. It enumerates adapters,
+classifies them, writes a log, and shows a tray icon whose menu opens the log
+folder or exits.
 
-- It requests administrator rights for the whole session, because disabling an
-  adapter requires them. The tray process therefore runs elevated at all times.
-- It disables physical network adapters. A bug can leave a machine offline.
-  Mitigations: the state journal is written before the first adapter is touched,
-  the next start re-enables whatever the tool disabled, and
-  `--force-enable-all` exists as a manual escape hatch.
-- It refuses to run inside a Remote Desktop session unless `--allow-remote` is
-  passed, because a disconnected machine would drop the session.
-- The logon task runs with highest privileges. The executable path is checked
-  against user-writable locations before the task is registered.
+One asymmetry is worth stating plainly: the executable manifest requests
+administrator rights already, because the switching feature that follows needs
+them. Today that elevation is not used for anything a standard user could not
+do, but the process does run with a high integrity token.
+
+The realistic failure modes today are a wrong classification or an unexpected
+log entry. They are not an offline machine.
+
+## Planned safeguards, not in force yet
+
+The following are design commitments for the switching change. None of them
+exists in the current tree, and a reader must not rely on them until that change
+is merged. The status table in `README.md` tracks the same list.
+
+- A state journal written before the first adapter is touched, so a crash leaves
+  a record of what to restore.
+- A startup pass that re-enables whatever the tool disabled, including after a
+  reboot, because a disabled device survives one.
+- Rollback of adapters already changed when a later step in the same operation
+  fails.
+- A `--force-enable-all` escape hatch for the case where the journal is lost.
+- Refusal to run inside a Remote Desktop session unless explicitly allowed,
+  because disconnecting the machine would drop the session being used to fix it.
+- A logon task with highest privileges that validates its executable path
+  against user-writable locations before registering.
 
 ## Design boundaries
 
-These are intentional properties, not oversights:
+Intentional properties of the current code:
 
 - No network access, no telemetry, no auto-update, no crash upload.
-- State and logs stay under `%LOCALAPPDATA%\NetDiscTray`. The journal stores the
-  PnP device id and the connection name only: no MAC address, SSID, IP address,
-  host name or user name.
-- `netsh` is invoked as a child process with an argument list, never a
-  concatenated command string. Adapter names come from the operating system and
-  are rejected if they contain control characters.
-- A global mutex prevents two instances from switching adapters concurrently.
-- Binaries are unsigned in the current line. Verify the SHA-256 published with a
-  release before running an executable downloaded outside this repository.
+- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps, event
+  names, adapter connection names, classification reasons and durations. It does
+  not record a MAC address, SSID, IP address, host name or user name.
+- A global mutex enforces one instance.
+- Binaries are unsigned today. When releases exist, each will publish a SHA-256
+  and the release notes will explain how to verify it.
 
 ## AI-generated code notice
 
 This codebase is generated with AI assistance and has not been extensively
-reviewed by a human. Review security-relevant code paths (adapter enumeration,
-process launching, scheduled task registration, state file handling) before
-relying on this tool in an environment you cannot afford to take offline.
+reviewed by a human. Review the code paths that exist today - adapter
+enumeration, the WMI query, classification, log writing, icon rendering - and,
+once they merge, the switching, journal and scheduled task paths before relying
+on this tool in an environment you cannot afford to take offline.
