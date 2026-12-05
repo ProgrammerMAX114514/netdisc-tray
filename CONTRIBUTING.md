@@ -18,6 +18,8 @@ project rules; the standard is the reference for rationale and failure modes.
   Verify signatures by reading the `gpgsig` header of the commit object; do
   not rely on `%G?`, which reports "no signature" when the agent is
   unreachable even for correctly signed commits.
+- Commits that GitHub creates itself - the merge commit and "update branch" -
+  cannot carry a signature and are exempt. Authored changes are never exempt.
 
 ## Pull request
 
@@ -76,11 +78,38 @@ reviews. The reviewer must never push, merge or modify branch protection.
 ## Required checks
 
 The required check names are `Build and smoke test`, `Static analysis` and
-`Text hygiene`. The CI workflow is currently a skeleton with `workflow_dispatch`
-only and TODO commands that fail loudly; it is not a gate. Before the first
-real pull request, define the project's build, test and analyzer commands,
-enable the triggers, then configure branch protection from
-`.workbuddy/branch-protection.json`. Check names must match job names exactly.
+`Text hygiene`. They map to the jobs in `.github/workflows/ci.yml` and must stay
+identical to the contexts in `.workbuddy/branch-protection.json`.
+
+Local equivalents, all of which must pass before a pull request is opened:
+
+```
+dotnet build NetDisc.slnx -c Release --no-restore     # warnings are errors
+dotnet test tests/NetDisc.Core.Tests -c Release --no-build
+dotnet format NetDisc.slnx --verify-no-changes
+python tools/text_hygiene.py
+```
+
+The smoke test step runs `tools/NetDisc.Selftest`, which only enumerates and
+classifies adapters. It never changes network state, so it is safe on a hosted
+runner.
+
+### Bootstrap order
+
+Branch protection needs three checks that can only run once the build exists.
+Protecting `main` first would have blocked every pull request, including the one
+that introduces the build. The first pull request therefore carried the
+buildable skeleton and the real CI together, was approved by the reviewer by
+hand and merged as a merge commit; protection was enabled immediately
+afterwards, before the second pull request.
+
+### Text rules
+
+Every tracked file is ASCII, except files whose name contains `.zh` (Chinese
+documentation, UTF-8, still without a byte order mark, still with a final
+newline and without trailing whitespace). Line endings are LF except `.cmd` and
+`.bat`. `dotnet format` covers C# formatting; the Python gate covers the rest.
+
 
 ## Repository metadata
 

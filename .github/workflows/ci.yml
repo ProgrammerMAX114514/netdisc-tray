@@ -1,21 +1,25 @@
-# CI skeleton for the PR review standard.
-#
-# INACTIVE: only workflow_dispatch is enabled. The build, test and analyze
-# commands are not defined yet because the project scope is still pending.
-# Each TODO step fails loudly instead of reporting a false green.
-#
-# Before enabling:
-#   1. Replace every TODO command.
-#   2. Add 'push' (main) and 'pull_request' triggers.
-#   3. Keep each job name identical to the contexts array in
-#      .workbuddy/branch-protection.json.
+# CI for the PR review standard. The job names must stay identical to the
+# contexts array in .workbuddy/branch-protection.json.
 name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+  CI: 'true'
 
 jobs:
   build-and-test:
@@ -26,17 +30,46 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
+      - name: Install the pinned SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.401'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore NetDisc.slnx
+
       - name: Build
-        shell: pwsh
-        run: |
-          Write-Error "TODO: define the project build command."
-          exit 1
+        run: dotnet build NetDisc.slnx -c Release --no-restore
 
       - name: Test
-        shell: pwsh
-        run: |
-          Write-Error "TODO: define the project test command."
-          exit 1
+        run: >
+          dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
+          --logger "trx;LogFileName=tests.trx" --results-directory artifacts/test-results
+
+      - name: Publish single file
+        run: >
+          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64
+          --self-contained true -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
+
+      - name: Smoke test (read-only selftest)
+        run: >
+          dotnet run --project tools/NetDisc.Selftest/NetDisc.Selftest.csproj -c Release --no-build --
+          --json artifacts/selftest.json
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: netdisc-tray-win-x64
+          path: artifacts/
+          if-no-files-found: error
 
   analyze:
     name: Static analysis
@@ -46,11 +79,18 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Static analysis
-        shell: pwsh
+      - name: Install the pinned SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.401'
+
+      - name: Restore
+        run: dotnet restore NetDisc.slnx
+
+      - name: Check formatting and analyzers
         run: |
-          Write-Error "TODO: define the analyzer command, or delete this job and its context."
-          exit 1
+          dotnet format NetDisc.slnx --verify-no-changes --no-restore --verbosity minimal
+          dotnet build NetDisc.slnx -c Release --no-restore
 
   text-hygiene:
     name: Text hygiene
@@ -60,26 +100,10 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
       - name: Check text rules
-        shell: bash
-        run: |
-          python - <<'PY'
-          import subprocess
-          import sys
-
-          files = subprocess.check_output(["git", "ls-files"], text=True).split()
-          problems = []
-          for name in files:
-              with open(name, "rb") as handle:
-                  data = handle.read()
-              if any(byte > 127 for byte in data):
-                  problems.append(("non-ascii", name))
-              if data and not data.endswith(b"\n"):
-                  problems.append(("no-final-newline", name))
-              if b" \n" in data or b"\t\n" in data:
-                  problems.append(("trailing-whitespace", name))
-
-          for kind, name in problems:
-              print("{}: {}".format(kind, name))
-          sys.exit(1 if problems else 0)
-          PY
+        run: python tools/text_hygiene.py

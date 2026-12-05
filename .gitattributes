@@ -1,0 +1,6 @@
+# Normalise line endings so that local Windows checkouts and CI compare the
+# same bytes. The Text hygiene check depends on this.
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf

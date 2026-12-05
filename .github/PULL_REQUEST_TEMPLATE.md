@@ -13,11 +13,14 @@ What does this change do, and why?
 
 ## Checklist
 
-- [ ] Local build completes cleanly at the project warning level (build command: TODO - define in CONTRIBUTING.md).
-- [ ] Local test suite passes (test command: TODO - define in CONTRIBUTING.md) - summary:
+- [ ] `dotnet build NetDisc.slnx -c Release` completes with zero warnings.
+- [ ] `dotnet test tests/NetDisc.Core.Tests -c Release` passes - summary:
+- [ ] `dotnet format NetDisc.slnx --verify-no-changes` reports no changes.
+- [ ] `python tools/text_hygiene.py` reports zero problems.
 - [ ] Every number and claim in this description was verified, not estimated.
 - [ ] New or changed files carry the required license header.
-- [ ] Documentation updated where user-visible behaviour changed.
+- [ ] Documentation updated where user-visible behaviour changed, in English and
+      in the `.zh-CN.md` counterpart.
 
 <!--
 CI is deliberately not a checkbox above. When the pull request is opened the
