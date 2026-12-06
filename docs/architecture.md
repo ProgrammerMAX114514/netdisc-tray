@@ -100,7 +100,7 @@ disconnection does not survive a crash or a reboot.
 | Purpose | Path |
 | --- | --- |
 | State | `%LOCALAPPDATA%\NetDiscTray\state.json` |
-| Logs | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log` |
+| Logs | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`, plus `netdisc-yyyyMMdd.1.log` once the daily file passes 1 MiB |
 | Installation | `%ProgramFiles%\NetDiscTray` |
 
 The installation path is fixed because a scheduled task that runs with highest
