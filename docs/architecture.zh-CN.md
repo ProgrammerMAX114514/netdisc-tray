@@ -90,7 +90,7 @@ NetDisc.Core（不引用 WinForms）
 | 用途 | 路径 |
 | --- | --- |
 | 状态 | `%LOCALAPPDATA%\NetDiscTray\state.json` |
-| 日志 | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log` |
+| 日志 | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`；当日文件超过 1 MiB 后另有 `netdisc-yyyyMMdd.1.log` |
 | 安装 | `%ProgramFiles%\NetDiscTray` |
 
 安装路径固定，是因为「以最高权限运行」的计划任务不能指向用户可写目录。

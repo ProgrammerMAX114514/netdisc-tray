@@ -77,6 +77,29 @@ public sealed class AdapterClassifierTests
     }
 
     [Fact]
+    public void RejectsVmxnet3Adapter()
+    {
+        // VMware's paravirtualised NIC sits on PCI and its description contains
+        // neither "vmware" nor "virtual", so only the chip name identifies it.
+        // WMI still reports it as physical, which is what made this a defect.
+        var result = AdapterClassifier.Classify(
+            Facts("vmxnet3 Ethernet Adapter", @"PCI\VEN_15AD&DEV_07B0", physicalAdapter: true));
+
+        Assert.False(result.Include);
+        Assert.Equal(ExclusionReason.VirtualDescription, result.Reason);
+    }
+
+    [Fact]
+    public void RejectsVirtioAdapter()
+    {
+        var result = AdapterClassifier.Classify(
+            Facts("Red Hat VirtIO Ethernet Adapter", @"PCI\VEN_1AF4&DEV_1000", physicalAdapter: true));
+
+        Assert.False(result.Include);
+        Assert.Equal(ExclusionReason.VirtualDescription, result.Reason);
+    }
+
+    [Fact]
     public void RejectsTapAdapter()
     {
         var result = AdapterClassifier.Classify(
