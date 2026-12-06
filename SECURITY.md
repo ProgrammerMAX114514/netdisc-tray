@@ -69,6 +69,84 @@ Intentional properties of the current code:
 - Binaries are unsigned today. When releases exist, each will publish a SHA-256
   and the release notes will explain how to verify it.
 
+## Antivirus false positives
+
+A tool of this shape is a hard case for heuristic scanners, and one detection is
+already recorded. A single vendor's verdict is not evidence of a problem, and
+this file's word is not evidence against it. Verify independently.
+
+### The recorded case
+
+| Field | Value |
+| --- | --- |
+| File | `NetDisc.Core.Tests.dll`, 32.50 KB, MSIL test assembly |
+| Reported as | `TrojanDownloader/MSIL.Agent.jm` by Huorong, on 2026-12-06 |
+| Independent result | 1 detection out of 69 engines on VirusTotal |
+| Other Chinese engines | Kingsoft, Rising, Jiangmin and Tencent all reported clean |
+| Assessment | False positive: the tree contains no downloader code |
+
+The 68 engines that did not detect it include Microsoft, Kaspersky, ESET,
+BitDefender, Fortinet, Sophos, Symantec and Trend Micro. The audit behind the
+assessment: no download API, no reflection, no decode or decryption, no embedded
+resources and no URL literal anywhere in `src/` or `tests/` - and none in the
+flagged assembly either, which was checked directly. The tree has one process
+start site, `TrayApplicationContext.TryStartShell`, which opens the log directory
+through the shell; there is no `netsh` call in it. Every file write goes to
+`%LOCALAPPDATA%\NetDiscTray` or to a temporary directory a test created for
+itself.
+
+### Why this shape attracts detections
+
+No mechanism is claimed for the recorded verdict: it was not reproduced, and the
+engine's rule is not public. What follows describes why binaries from this
+project are hard cases for heuristics, and it describes the shape the project
+will have once the switching change merges, not the shape of the file that was
+flagged.
+
+- The switching executable will request administrator rights and call `netsh` to
+  disable network adapters. Process spawning plus network device manipulation is
+  a pattern it shares with software that genuinely deserves the label. Neither
+  exists in the tree today.
+- Single-file publishing extracts native libraries to a temporary directory at
+  startup, which resembles a common unpacking technique.
+- Builds are unsigned. Most engines give an unsigned binary a lower benefit of
+  the doubt, and any heuristic tuned to a lower threshold produces more false
+  positives.
+
+An earlier draft of this section named Source Link as the likely trigger. That
+does not survive checking: the flagged assembly contains no URL at all, so a
+repository URL cannot be what a scanner reacted to in this file. A source-linked
+build does put a repository URL into the adjacent portable PDB, which matters for
+a published executable, but it is not an explanation for this case and is not
+offered as one.
+
+### How to check a binary yourself
+
+1. Build from source at the commit named in the release notes and compare the
+   SHA-256 with the published value. A mismatch means the file you hold is not
+   the file this repository builds.
+2. Submit the file to VirusTotal and read the individual verdicts rather than the
+   summary number. One detection among seventy is a different statement from
+   twenty among seventy.
+3. Read the code paths that matter, all of which are small: adapter enumeration
+   in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
+   in `FileAppLog`, and the single process start site,
+   `TrayApplicationContext.TryStartShell`, which opens a known local directory.
+   The state journal and the `netsh` call are not in the tree yet; review them
+   when the switching change merges, not before.
+
+### What actually helps
+
+Reporting the detection to the vendor as a false positive, with the VirusTotal
+link attached, removes it for every user. Adding the specific file or directory
+to a scanner's allow list is a reasonable workaround for a build directory you
+control.
+
+Turning the scanner off, or excluding a whole drive, is not a workaround. The
+implementation is also not changed to satisfy a heuristic: the behaviours a
+scanner reacts to are the behaviours this tool exists to perform, so suppressing
+one of them would move the pattern rather than remove it.
+
 ## AI-generated code notice
 
 This codebase is generated with AI assistance and has not been extensively
