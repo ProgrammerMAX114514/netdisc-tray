@@ -69,6 +69,68 @@ Intentional properties of the current code:
 - Binaries are unsigned today. When releases exist, each will publish a SHA-256
   and the release notes will explain how to verify it.
 
+## Antivirus false positives
+
+A tool of this shape is a hard case for heuristic scanners, and one detection is
+already recorded. A single vendor's verdict is not evidence of a problem, and
+this file's word is not evidence against it. Verify independently.
+
+### The recorded case
+
+| Field | Value |
+| --- | --- |
+| File | `NetDisc.Core.Tests.dll`, 32.50 KB, MSIL test assembly |
+| Reported as | `TrojanDownloader/MSIL.Agent.jm` by Huorong, on 2026-12-06 |
+| Independent result | 1 detection out of 69 engines on VirusTotal |
+| Other Chinese engines | Kingsoft, Rising, Jiangmin and Tencent all reported clean |
+| Assessment | False positive: the tree contains no downloader code |
+
+The 68 engines that did not detect it include Microsoft, Kaspersky, ESET,
+BitDefender, CrowdStrike, SentinelOne, Fortinet, Sophos, Symantec, Trend Micro,
+Avast and AVG. The audit behind the assessment: no download API, no reflection,
+no decode or decryption, no embedded resources and no URL literal anywhere in
+`src/` or `tests/`; the only two places that start a process use a fixed system
+executable; every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a caller
+supplied path.
+
+### Why this shape attracts detections
+
+- The executable requests administrator rights and calls `netsh` to disable
+  network adapters. Process spawning plus network device manipulation is a
+  pattern it shares with software that genuinely deserves the label.
+- Single-file publishing extracts native libraries to a temporary directory at
+  startup, which resembles a common unpacking technique.
+- Builds are unsigned. Most engines give an unsigned binary a lower benefit of
+  the doubt, and any heuristic tuned to a lower threshold produces more false
+  positives.
+- Source Link embeds a repository URL in the assembly metadata. Some heuristics
+  read an embedded URL as an embedded download address. This is the most likely
+  trigger here, not a proven cause.
+
+### How to check a binary yourself
+
+1. Build from source at the commit named in the release notes and compare the
+   SHA-256 with the published value. A mismatch means the file you hold is not
+   the file this repository builds.
+2. Submit the file to VirusTotal and read the individual verdicts rather than the
+   summary number. One detection among seventy is a different statement from
+   twenty among seventy.
+3. Read the code paths that matter, all of which are small: adapter enumeration
+   in `WindowsAdapterCatalog`, the journal in `StateJournal`, and the only two
+   process start sites, `ProcessRunner` and `TrayApplicationContext`.
+
+### What actually helps
+
+Reporting the detection to the vendor as a false positive, with the VirusTotal
+link attached, removes it for every user. Adding the specific file or directory
+to a scanner's allow list is a reasonable workaround for a build directory you
+control.
+
+Turning the scanner off, or excluding a whole drive, is not a workaround. The
+implementation is also not changed to satisfy a heuristic: the behaviours a
+scanner reacts to are the behaviours this tool exists to perform, so suppressing
+one of them would move the pattern rather than remove it.
+
 ## AI-generated code notice
 
 This codebase is generated with AI assistance and has not been extensively
