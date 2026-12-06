@@ -14,9 +14,11 @@ installer.
 **Current state matters more than the design.** `main` enumerates adapters,
 classifies them, writes a log and shows a tray icon. It does **not** change
 network state: there is no `netsh` call, no state journal and no rollback in the
-tree. The switching engine exists only on the `feat/toggle-engine` branch and is
-blocked on virtual machine verification. Never describe planned behaviour in the
-present tense, in code comments, README, `SECURITY.md` or a pull request body.
+tree. A switching engine exists as a local, unpushed branch that is blocked on
+virtual machine verification; nothing on it is available in this repository, so
+an agent cannot read it, cite it or build on it. Never describe planned behaviour
+in the present tense, in code comments, README, `SECURITY.md` or a pull request
+body.
 
 ## Non-negotiable design rules
 
@@ -35,45 +37,48 @@ makes a test pass.
    written to disk before the network drops. Do not run it because the code
    "looks correct".
 3. **Localized console output is not a contract.** `netsh` writes differently
-   depending on the system language. Use the exit code and a re-read of the
-   adapter state; never parse stdout.
-4. **Order of operations.** The state journal is written and flushed before the
-   first adapter is touched. If that write fails, the operation stops. Do not
-   reorder this to save a round trip.
-5. **Failure polarity is deliberate and inverted in two places.**
-   `StateJournal.Write` throws, because a switch must not proceed without a
-   record of what to undo. `FileAppLog` never throws, because logging must not
-   take the process down. Keep both properties.
-6. **No device identifiers on disk.** Logs and the journal carry timestamps,
-   event names, connection names, PnP device ids and classification reasons. They
-   never carry a MAC address, SSID, IP address, host name or user name.
+   depending on the system language, so the planned switching change must use the
+   exit code and a re-read of the adapter state, and must never parse stdout. No
+   code in the tree calls `netsh` today.
+4. **Order of operations, once the engine lands.** In the planned switching
+   change the state journal is written and flushed before the first adapter is
+   touched, and a failed write stops the operation. Do not reorder that to save a
+   round trip. Nothing in the current tree writes a journal.
+5. **Failure polarity is inverted in two places, and must stay inverted.**
+   `FileAppLog` never throws today, because logging must not take the process
+   down. The journal write must throw, because a switch must not proceed without
+   a record of what to undo; keep that split when the engine lands.
+6. **No device identifiers on disk.** Nothing read by a human or written to disk
+   may carry a MAC address, SSID, IP address, host name or user name. Today the
+   log records timestamps, event names and classification reasons. The planned
+   journal adds the connection name and PnP device id, and stops there.
 7. **One process start site, no shell string building.** Arguments go through
    `ArgumentList`. Do not add a second place that launches an executable, and do
-   not concatenate a command line.
+   not concatenate a command line. Today there is exactly one site,
+   `TrayApplicationContext.TryStartShell`, which opens the log directory.
+8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
+   files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
+   newline, no trailing whitespace and LF line endings, so a "just add a Chinese
+   comment" edit fails CI. User visible text lives in `src/NetDisc.App/Strings.cs`
+   rather than inline in a form. No binary assets: icons are drawn at runtime by
+   `TrayIconFactory`, because an `.ico` or `.png` fails the gate.
 
 ## Code conventions
 
-- Source, comments, workflow files and user visible strings are English and
-  ASCII. Every tracked file is ASCII except files whose name contains `.zh`.
-  Chinese documentation is a sibling file: `README.zh-CN.md` next to `README.md`.
-  The gate is `tools/text_hygiene.py`; it also checks the final newline, trailing
-  whitespace and line endings, so a "just add a Chinese comment" edit fails CI.
-- User visible text lives in `src/NetDisc.App/Strings.cs`. Do not inline a
-  literal in a form or menu; add it to `Strings` so the later move to satellite
-  resources stays mechanical.
 - Warnings are errors (`TreatWarningsAsErrors` in `Directory.Build.props`).
   Analysis level is `latest-recommended`. Fix the finding, or suppress it at the
   narrowest scope with a written reason. Never lower the level to get a change
   through.
-- `NetDisc.Core` must not reference WinForms. It holds classification, the
-  journal, process execution, switching and logging, and is unit tested without
-  a UI.
-- No binary assets in the repository. Icons are drawn at runtime by
-  `TrayIconFactory` because a `.ico` or `.png` would fail the ASCII gate.
+- `NetDisc.Core` must not reference WinForms. Today it holds adapter
+  classification, diagnostics and logging, and is unit tested without a UI. The
+  journal, process execution and switching belong to the planned engine change and
+  are not in `main`; do not describe them as part of Core today.
 
 ## Before opening a pull request
 
-All four commands must pass locally, and the fifth must exit 0:
+The gates are build, test, format and text hygiene. `restore` is their
+prerequisite, and the selftest is a read-only check that must exit 0 rather than a
+gate:
 
 ```
 dotnet restore NetDisc.slnx
@@ -116,10 +121,12 @@ is: a read-only check, or something that changes network state.
   forward. A different major version is a hard error by design, so do not
   override it to make a build run.
 - A local antivirus product has flagged a test assembly as a downloader once
-  (one engine out of 69; see `SECURITY.md#antivirus-false-positives`). The
-  symptom is `MSB3030` with a missing `obj/.../*.dll` while the `.pdb` exists.
-  The fix is an allow-list entry for the repository directory, not a code change.
-  Never restructure code or drop a test to satisfy a scanner.
+  (one engine out of 69; see `SECURITY.md#antivirus-false-positives`). A symptom
+  observed on one development machine, not a repository record: the build fails
+  with `MSB3030` because the assembly is deleted from `obj/.../` after the
+  compiler writes it, while the `.pdb` beside it survives. The fix is an
+  allow-list entry for the repository directory, not a code change. Never
+  restructure code or drop a test to satisfy a scanner.
 - `.workbuddy/` holds local memory, ledgers, handover notes and the review token
   helper. It is a project asset, not a cache: do not delete it, do not rename its
   files, do not commit it.
@@ -131,12 +138,14 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Adapters/AdapterClassifier.cs` | Ordered decision table, exclusion first; ten rows in `docs/architecture.md` |
 | `src/NetDisc.Core/Adapters/WindowsAdapterCatalog.cs` | `NetworkInterface` plus WMI, merged |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
-| `src/NetDisc.Core/State/` | `StateJournal`, atomic write (engine branch only) |
-| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (engine branch only) |
+| `src/NetDisc.Core/State/` | `StateJournal`, atomic write (local unpushed branch, absent here) |
+| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (local unpushed branch, absent here) |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
 | `docs/architecture.md` | Layers, classification order, planned switching |
 
-Chinese counterparts use the same name plus `.zh-CN.md`. Change both in one
-commit, or neither.
+Documentation written for people keeps a Chinese counterpart: the same name plus
+`.zh-CN.md`, both changed in one commit or neither. This file is the exception.
+It addresses agents, it has no Chinese reader, and a second copy would be a file
+to keep in sync for nobody - do not create `AGENTS.zh-CN.md`.
