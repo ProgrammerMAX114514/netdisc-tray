@@ -85,9 +85,11 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics output
-      description: Paste the output of the selftest, redacted as described above.
+      description: Paste the selftest output, redacted as described above. The selftest only reads adapter state and never changes network configuration.
       render: text
-      placeholder: dotnet run --project tools/NetDisc.Selftest
+      placeholder: |
+        From source:
+        dotnet run --project tools/NetDisc.Selftest
 
   - type: textarea
     id: logs

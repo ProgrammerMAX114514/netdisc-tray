@@ -80,6 +80,37 @@ The binding rules are in `CONTRIBUTING.md`. In short:
 - One pull request at a time. Do not push after requesting review.
 - Merge with a merge commit only.
 
+## Repository settings
+
+Files under `.github/` and the labels are part of the project interface, not
+decoration. Where each piece lives:
+
+| Purpose | File or setting |
+| --- | --- |
+| Pull request checklist | `.github/PULL_REQUEST_TEMPLATE.md` |
+| Issue forms | `.github/ISSUE_TEMPLATE/*.yml`, with `config.yml` holding the contact links and `blank_issues_enabled` |
+| Release note categories | `.github/release.yml`, keyed on pull request labels |
+| Review assignment | `.github/CODEOWNERS` |
+| Merge policy | merge commits only, squash and rebase disabled, branch deleted after merge |
+
+Two rules that break silently:
+
+- A form or a release note category that references a label which does not exist
+  still works, but the label is never applied. Create the label before or
+  together with the file that names it.
+- Every page has a `.zh-CN.md` counterpart. Changing one without the other is a
+  defect, not a follow-up task.
+
+Dependabot is deliberately not enabled. Its pull requests are authored by
+GitHub, so their commits carry no GPG signature, while this repository requires
+one on every commit it does not create itself. Action versions are therefore
+maintained by hand; the minimum majors are recorded under
+[Actions versions](#actions-versions).
+
+GitHub also enables code scanning through CodeQL's default setup on public
+repositories. That check sits outside branch protection, so it informs but does
+not block. Whether to keep it is an open decision, not a settled design choice.
+
 ## Bootstrap deviation
 
 Branch protection requires three checks, but the initial CI workflow only

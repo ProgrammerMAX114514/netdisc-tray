@@ -1,0 +1,71 @@
+name: Documentation issue
+description: Report a page that is wrong, missing or out of date
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when the code behaves correctly but the text describing it
+        does not. If the behaviour itself is wrong, file a bug report instead:
+        the fields below are deliberately limited to what a documentation
+        problem needs.
+
+        Every page has a `.zh-CN.md` counterpart. When both are affected, say so
+        so the fix is not applied to one half only.
+
+  - type: dropdown
+    id: page
+    attributes:
+      label: Which page
+      options:
+        - README.md / README.zh-CN.md
+        - docs/architecture.md
+        - docs/development.md
+        - SECURITY.md
+        - CONTRIBUTING.md
+        - CHANGELOG.md
+        - Code comments or selftest output
+        - Other (describe it below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong
+      options:
+        - Describes behaviour the code does not have
+        - Describes a finished feature as planned
+        - Missing information
+        - Out of date after a change
+        - Broken link, command or path
+        - English and Chinese pages disagree
+        - Unclear wording
+    validations:
+      required: true
+
+  - type: textarea
+    id: location
+    attributes:
+      label: Where
+      description: Section heading, line number or a link to the paragraph.
+      placeholder: README.md, "How it works", third paragraph
+    validations:
+      required: true
+
+  - type: textarea
+    id: correction
+    attributes:
+      label: What it should say
+      description: The corrected text, or a description of what is missing.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: I checked the current code or the current release rather than an older copy of the page.
+          required: true

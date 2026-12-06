@@ -1,0 +1,30 @@
+# Categories GitHub uses when it drafts release notes from merged pull requests.
+# Notes are grouped by pull request label, not by commit message: commits are
+# signed and merged with a merge commit, so the messages are not in a shape the
+# generator can classify.
+#
+# The labels referenced here must exist in the repository. A form or a category
+# that names a missing label fails silently: the note is drafted without it.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Breaking changes
+      labels:
+        - breaking-change
+    - title: Fixes
+      labels:
+        - bug
+    - title: Features
+      labels:
+        - enhancement
+    - title: Documentation
+      labels:
+        - documentation
+    - title: CI and tooling
+      labels:
+        - ci
+    - title: Other changes
+      labels:
+        - "*"
