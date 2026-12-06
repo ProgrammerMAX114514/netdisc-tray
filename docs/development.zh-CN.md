@@ -73,6 +73,27 @@ dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 - 一次只开一个 PR。请求审核后不要继续推送。
 - 只用合并提交合并。
 
+## 仓库设置
+
+`.github/` 下的文件与仓库标签是项目对外接口的一部分，不是装饰。各自的归属：
+
+| 用途 | 文件或设置 |
+| --- | --- |
+| 拉取请求检查清单 | `.github/PULL_REQUEST_TEMPLATE.md` |
+| Issue 表单 | `.github/ISSUE_TEMPLATE/*.yml`，其中 `config.yml` 管外链与 `blank_issues_enabled` |
+| 发布说明分类 | `.github/release.yml`，按拉取请求标签分组 |
+| 审核指派 | `.github/CODEOWNERS` |
+| 合并策略 | 仅合并提交；关闭 squash 与 rebase；合并后删除分支 |
+
+两条会静默失效的规则：
+
+- 表单或发布说明分类引用了不存在的标签时，功能照常，但标签永远不会被打上。新增这类文件时先把标签建好。
+- 每个页面都有 `.zh-CN.md` 对应版本。只改一半属于缺陷，不能算作后续任务。
+
+Dependabot 是刻意不启用的：它创建的拉取请求由 GitHub 署名，提交无法带 GPG 签名，而本仓库要求所有非 GitHub 自身创建的提交都必须有签名。因此 Action 版本靠手工维护，最低主版本记录在「[Action 版本](#action-版本)」一节。
+
+GitHub 还会在公开仓库上自动启用 CodeQL 默认扫描。该检查不在分支保护内，只提示、不阻断。是否保留属于待决事项，不是既定设计。
+
 ## 引导阶段的顺序偏差
 
 分支保护要求三项检查，但最初的 CI 工作流只开 `workflow_dispatch`。在这些检查还
