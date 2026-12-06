@@ -169,8 +169,8 @@ no auto-update.
 
 Antivirus software may flag a build. One false positive is already recorded:
 Huorong reported the test assembly as a downloader while 68 other engines,
-including the other Chinese vendors tested, reported it clean. The reasons, how
-to verify a binary yourself and what actually helps are in
+including the other Chinese vendors tested, reported it clean. The assessment,
+how to verify a binary yourself and what actually helps are in
 [SECURITY.md](SECURITY.md#antivirus-false-positives). In short: compare the
 SHA-256 with the published value, and report the detection to the vendor rather
 than disabling the scanner.

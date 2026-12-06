@@ -86,26 +86,39 @@ this file's word is not evidence against it. Verify independently.
 | Assessment | False positive: the tree contains no downloader code |
 
 The 68 engines that did not detect it include Microsoft, Kaspersky, ESET,
-BitDefender, CrowdStrike, SentinelOne, Fortinet, Sophos, Symantec, Trend Micro,
-Avast and AVG. The audit behind the assessment: no download API, no reflection,
-no decode or decryption, no embedded resources and no URL literal anywhere in
-`src/` or `tests/`; the only two places that start a process use a fixed system
-executable; every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a caller
-supplied path.
+BitDefender, Fortinet, Sophos, Symantec and Trend Micro. The audit behind the
+assessment: no download API, no reflection, no decode or decryption, no embedded
+resources and no URL literal anywhere in `src/` or `tests/` - and none in the
+flagged assembly either, which was checked directly. The tree has one process
+start site, `TrayApplicationContext.TryStartShell`, which opens the log directory
+through the shell; there is no `netsh` call in it. Every file write goes to
+`%LOCALAPPDATA%\NetDiscTray` or to a temporary directory a test created for
+itself.
 
 ### Why this shape attracts detections
 
-- The executable requests administrator rights and calls `netsh` to disable
-  network adapters. Process spawning plus network device manipulation is a
-  pattern it shares with software that genuinely deserves the label.
+No mechanism is claimed for the recorded verdict: it was not reproduced, and the
+engine's rule is not public. What follows describes why binaries from this
+project are hard cases for heuristics, and it describes the shape the project
+will have once the switching change merges, not the shape of the file that was
+flagged.
+
+- The switching executable will request administrator rights and call `netsh` to
+  disable network adapters. Process spawning plus network device manipulation is
+  a pattern it shares with software that genuinely deserves the label. Neither
+  exists in the tree today.
 - Single-file publishing extracts native libraries to a temporary directory at
   startup, which resembles a common unpacking technique.
 - Builds are unsigned. Most engines give an unsigned binary a lower benefit of
   the doubt, and any heuristic tuned to a lower threshold produces more false
   positives.
-- Source Link embeds a repository URL in the assembly metadata. Some heuristics
-  read an embedded URL as an embedded download address. This is the most likely
-  trigger here, not a proven cause.
+
+An earlier draft of this section named Source Link as the likely trigger. That
+does not survive checking: the flagged assembly contains no URL at all, so a
+repository URL cannot be what a scanner reacted to in this file. A source-linked
+build does put a repository URL into the adjacent portable PDB, which matters for
+a published executable, but it is not an explanation for this case and is not
+offered as one.
 
 ### How to check a binary yourself
 
@@ -116,8 +129,11 @@ supplied path.
    summary number. One detection among seventy is a different statement from
    twenty among seventy.
 3. Read the code paths that matter, all of which are small: adapter enumeration
-   in `WindowsAdapterCatalog`, the journal in `StateJournal`, and the only two
-   process start sites, `ProcessRunner` and `TrayApplicationContext`.
+   in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
+   in `FileAppLog`, and the single process start site,
+   `TrayApplicationContext.TryStartShell`, which opens a known local directory.
+   The state journal and the `netsh` call are not in the tree yet; review them
+   when the switching change merges, not before.
 
 ### What actually helps
 
