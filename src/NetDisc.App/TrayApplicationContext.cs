@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
@@ -22,6 +23,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly Icon _idleIcon;
     private readonly IAdapterCatalog _catalog;
+
+    private SynchronizationContext? _uiContext;
 
     public TrayApplicationContext(IAppLog log, IAdapterCatalog catalog)
     {
@@ -47,6 +50,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Visible = true,
         };
 
+        // The catalog query is started from the first idle callback, not from the
+        // constructor: until Application.Run enters the message loop there is no
+        // Windows Forms synchronization context to post results back to.
+        Application.Idle += OnFirstIdle;
+    }
+
+    private void OnFirstIdle(object? sender, EventArgs e)
+    {
+        Application.Idle -= OnFirstIdle;
+
+        _uiContext = SynchronizationContext.Current;
         _ = RefreshStatusAsync();
     }
 
@@ -54,7 +68,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try
         {
-            var adapters = await _catalog.EnumerateAsync().ConfigureAwait(true);
+            var adapters = await _catalog.EnumerateAsync().ConfigureAwait(false);
             var physical = 0;
 
             foreach (var adapter in adapters)
@@ -65,15 +79,37 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 }
             }
 
-            _statusItem.Text = $"Status: ready ({physical} adapters)";
-            _icon.Text = $"NetDisc: ready, {physical} adapters";
             _log.LogInfo("catalog.snapshot", ("adapters", adapters.Count), ("physical", physical));
+            PostStatus(Strings.StatusReady(physical), Strings.TooltipReady(physical));
         }
         catch (Exception exception)
         {
             _log.LogError("catalog.failed", exception);
-            _statusItem.Text = "Status: adapter query failed";
+            PostStatus(Strings.StatusQueryFailed, Strings.TooltipQueryFailed);
         }
+    }
+
+    /// <summary>
+    /// Applies a status change on the UI thread. The enumeration runs on a worker
+    /// thread, so writing the menu item and the tooltip directly would be a
+    /// cross-thread control update that only happens to work while the catalog
+    /// implementation stays synchronous.
+    /// </summary>
+    private void PostStatus(string text, string tooltip)
+    {
+        if (_uiContext is null || ReferenceEquals(SynchronizationContext.Current, _uiContext))
+        {
+            ApplyStatus(text, tooltip);
+            return;
+        }
+
+        _uiContext.Post(_ => ApplyStatus(text, tooltip), null);
+    }
+
+    private void ApplyStatus(string text, string tooltip)
+    {
+        _statusItem.Text = text;
+        _icon.Text = tooltip;
     }
 
     private void OnOpenLogFolder(object? sender, EventArgs e)
@@ -108,6 +144,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            Application.Idle -= OnFirstIdle;
             _icon.Visible = false;
             _icon.Dispose();
             _menu.Dispose();
