@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Net.NetworkInformation;
+using NetDisc.Core.Adapters;
+using NetDisc.Core.Logging;
+using NetDisc.Core.Switching;
+
+namespace NetDisc.Core.Tests;
+
+/// <summary>An adapter whose state the test can change.</summary>
+internal sealed class MutableAdapter
+{
+    public MutableAdapter(string connectionName, bool enabled, string? pnpDeviceId = null)
+    {
+        ConnectionName = connectionName;
+        Enabled = enabled;
+        PnpDeviceId = pnpDeviceId
+            ?? "PCI\\VEN_8086&DEV_" + connectionName.Length.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
+        InterfaceId = "{" + Guid.NewGuid().ToString().ToUpperInvariant() + "}";
+    }
+
+    public string ConnectionName { get; }
+
+    public string InterfaceId { get; }
+
+    public string PnpDeviceId { get; }
+
+    public bool Enabled { get; set; }
+
+    public AdapterClassification Classification { get; set; } = AdapterClassification.Keep(AdapterConfidence.High);
+
+    public AdapterSnapshot ToSnapshot() => new(
+        new AdapterFacts(
+            InterfaceId,
+            ConnectionName,
+            "Test adapter " + ConnectionName,
+            NetworkInterfaceType.Ethernet,
+            PnpDeviceId,
+            PhysicalAdapter: true,
+            HasMacAddress: true),
+        Enabled,
+        Classification);
+}
+
+/// <summary>Catalog backed by a mutable list, so a switch is visible on the next read.</summary>
+internal sealed class FakeCatalog : IAdapterCatalog
+{
+    public List<MutableAdapter> Adapters { get; } = new();
+
+    public int EnumerateCount { get; private set; }
+
+    public MutableAdapter Add(string connectionName, bool enabled, string? pnpDeviceId = null)
+    {
+        var adapter = new MutableAdapter(connectionName, enabled, pnpDeviceId);
+        Adapters.Add(adapter);
+        return adapter;
+    }
+
+    public ValueTask<IReadOnlyList<AdapterSnapshot>> EnumerateAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        EnumerateCount++;
+
+        var snapshots = new List<AdapterSnapshot>(Adapters.Count);
+
+        foreach (var adapter in Adapters)
+        {
+            snapshots.Add(adapter.ToSnapshot());
+        }
+
+        return ValueTask.FromResult<IReadOnlyList<AdapterSnapshot>>(snapshots);
+    }
+}
+
+/// <summary>
+/// Switcher that records each request, applies it to the matching adapter and
+/// leaves the outcome to a pluggable behaviour.
+/// </summary>
+internal sealed class FakeSwitcher : IAdapterSwitcher
+{
+    private readonly FakeCatalog _catalog;
+
+    public FakeSwitcher(FakeCatalog catalog) => _catalog = catalog;
+
+    public List<(string ConnectionName, bool Enabled)> Calls { get; } = new();
+
+    /// <summary>Return value for the next call; succeed and apply the change when null.</summary>
+    public Func<SwitchTarget, bool, SwitchResult>? Behaviour { get; set; }
+
+    /// <summary>Optional gate the call awaits after it has been recorded.</summary>
+    public Task? Delay { get; set; }
+
+    public async Task<SwitchResult> SetEnabledAsync(
+        SwitchTarget target,
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add((target.ConnectionName, enabled));
+
+        if (Delay is not null)
+        {
+            await Delay.ConfigureAwait(false);
+        }
+
+        var result = Behaviour?.Invoke(target, enabled)
+            ?? new SwitchResult(SwitchOutcome.Succeeded, 0, null);
+
+        if (result.Succeeded)
+        {
+            foreach (var adapter in _catalog.Adapters)
+            {
+                if (string.Equals(adapter.PnpDeviceId, target.PnpDeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    adapter.Enabled = enabled;
+                }
+            }
+        }
+
+        return result;
+    }
+}
+
+/// <summary>Log that stores what was written, so a test can assert on events.</summary>
+internal sealed class RecordingLog : IAppLog
+{
+    public List<string> Events { get; } = new();
+
+    public void LogInfo(string eventName, params (string Key, object? Value)[] fields) => Add(eventName);
+
+    public void LogWarning(string eventName, params (string Key, object? Value)[] fields) => Add(eventName);
+
+    public void LogError(string eventName, Exception? exception, params (string Key, object? Value)[] fields) => Add(eventName);
+
+    public bool Contains(string eventName) => Events.Contains(eventName);
+
+    private void Add(string eventName) => Events.Add(eventName);
+}
+
+/// <summary>Disposable directory used as the journal location.</summary>
+internal sealed class TemporaryDirectory : IDisposable
+{
+    public TemporaryDirectory()
+    {
+        Path = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "netdisc-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path);
+    }
+
+    public string Path { get; }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(Path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+}
