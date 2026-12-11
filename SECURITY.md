@@ -37,9 +37,13 @@ Disconnecting writes a state journal, then runs
 adapter, and verifies the device state afterwards instead of trusting the exit
 code. If an adapter fails, the adapters already disabled in that operation are
 enabled again and the journal is removed, because it would describe a state that
-no longer exists. Reconnecting and startup reconciliation both read the journal
-and enable exactly the adapters it records; a start with no journal touches
-nothing.
+no longer exists.
+
+Reconnecting and startup reconciliation both read the journal and enable exactly
+the adapters it records. With no journal, neither path enables anything: an
+explicit reconnect reports that it has no record, and a start does not touch the
+machine. Enabling every disabled adapter instead would also undo a disable the
+user made outside this tool, and the tool has no way to tell the two apart.
 
 One asymmetry is worth stating plainly: the executable manifest requests
 administrator rights, so the process runs with a high integrity token at all
@@ -75,9 +79,11 @@ next start.
 Intentional properties of the current code:
 
 - No network access, no telemetry, no auto-update, no crash upload.
-- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps, event
-  names, adapter connection names, classification reasons and durations. It does
-  not record a MAC address, SSID, IP address, host name or user name.
+- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps and
+  event names, plus the fields each event carries: adapter counts, connection
+  names, the requested state, outcomes, exit codes, detail strings and the log
+  folder path. It does not record a MAC address, SSID, IP address, host name or
+  user name. Classification reasons appear in the diagnostic report, not the log.
 - A global mutex enforces one instance.
 - Binaries are unsigned today. When releases exist, each will publish a SHA-256
   and the release notes will explain how to verify it.
@@ -164,7 +170,7 @@ one of them would move the pattern rather than remove it.
 ## AI-generated code notice
 
 This codebase is generated with AI assistance and has not been extensively
-reviewed by a human. Review the code paths that exist today - adapter
-enumeration, the WMI query, classification, log writing, icon rendering - and,
-once they merge, the switching, journal and scheduled task paths before relying
+reviewed by a human. Review the code paths that matter - adapter enumeration, the
+WMI query, classification, log writing, icon rendering, the switch, the rollback
+and the state journal - and, once it merges, the logon task path, before relying
 on this tool in an environment you cannot afford to take offline.

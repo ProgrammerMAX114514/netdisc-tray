@@ -92,6 +92,19 @@ Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never
 parsed; only exit codes and the observed adapter state are used.
 
+## Reconnecting
+
+Reconnect reads the journal and enables the adapters recorded with
+`was_enabled = true`. It does not re-classify the machine and does not enable an
+adapter the journal does not mention.
+
+A missing journal is reported as `JournalMissing` and nothing is touched. Once
+the journal is gone, a disable this tool performed and a disable the user
+performed are indistinguishable, and enabling both would undo a deliberate
+action. The dialog says so and points at Windows settings; the planned
+`--force-enable-all` escape hatch is where an explicit "enable everything" would
+belong.
+
 ## Tray menu
 
 One command, labelled from the coordinator's state:

@@ -234,9 +234,10 @@ Expected:
 Steps: open the newest file in `%LOCALAPPDATA%\NetDiscTray\logs` after TC-05 and
 TC-07.
 
-Expected: timestamps, event names, adapter connection names and PnP identifiers,
-classification reasons, durations. No MAC address, SSID, IP address, host name
-or user name.
+Expected: timestamps and event names, plus the fields each event carries:
+adapter counts, connection names, the requested state, outcomes, exit codes and
+detail strings. Classification reasons appear in the diagnostic report, not the
+log. No MAC address, SSID, IP address, host name or user name.
 
 ### TC-13 Not every failure can be produced by hand
 
@@ -272,6 +273,31 @@ Expected:
   restores what it changed, not everything that is off.
 - The status line after the disconnect does not count the adapter that was
   already disabled.
+
+### TC-15 Reconnect without a journal changes nothing
+
+This is the guarantee behind `SECURITY.md`: the tool never enables an adapter it
+has no record of.
+
+Steps:
+
+1. Disconnect with TC-05.
+2. Exit the application from the menu.
+3. Delete `%LOCALAPPDATA%\NetDiscTray\state.json`.
+4. Start the application again and choose `Reconnect`.
+
+Expected:
+
+- A dialog says there is no record of an earlier disconnect and that nothing was
+  changed.
+- The adapters stay disabled, the network stays down.
+- The status line and the icon stay in the faulted state.
+- The log contains `toggle.journal_missing_on_reconnect`, and no
+  `adapter.command` follows it.
+- No journal is created.
+
+Recover by enabling the adapters from Device Manager, or with
+`netsh interface set interface name="<connection name>" admin=enabled`.
 
 ## Recovering without the tray
 

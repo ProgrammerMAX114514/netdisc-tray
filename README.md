@@ -40,7 +40,7 @@ click that takes a machine offline is not a good default.
 | Command line: `--status`, `--plan`, `--list-adapters` | implemented, in the selftest tool |
 | Switching engine: journal, `netsh`, rollback | implemented |
 | Startup reconciliation of a journal left by an earlier run | implemented |
-| Tray menu switch with busy and error states | implemented, not yet verified on hardware |
+| Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
 | Double click to toggle | planned |
 | Start with Windows through a scheduled task | planned |
 | Release pipeline and signed tag | planned |
@@ -51,6 +51,12 @@ reconnect, and grey when the last operation did not finish cleanly. A failure
 opens a dialog that says whether the adapters were restored. The read-only
 commands still live in the selftest tool rather than in the tray executable, so
 asking a question does not raise an elevation prompt.
+
+Reconnecting reads the state journal and enables only the adapters it records.
+When the journal is missing - it can be deleted by hand, or never written if the
+first switch failed before touching anything - the tool changes nothing and says
+so, rather than enabling every disabled adapter on the machine. Enable those from
+Windows settings; the tool does not guess which of them it turned off.
 
 [testing.md](docs/testing.md) lists the cases that need real adapters: the
 disconnect, the reconnect, a process killed while offline, a restart while
@@ -79,9 +85,11 @@ Implemented today:
 - **Rollback when one adapter refuses.** If disabling an adapter fails, the ones
   already disabled in that operation are enabled again and the journal is
   dropped, because it would describe a state that no longer exists.
-- **A log without personal data.** Timestamps, event names, adapter names,
-  classification reasons and durations. No MAC address, SSID, IP address, host
-  name or user name.
+- **A log without personal data.** Timestamps and event names, plus the fields
+  each event carries: adapter counts, connection names, the requested state,
+  outcomes, exit codes, detail strings and the log folder path. No MAC address,
+  SSID, IP address, host name or user name. Classification reasons appear in the
+  diagnostic report, not in the log.
 
 Planned, in order: double click to toggle, start with Windows, then the release
 pipeline.
