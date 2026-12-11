@@ -3,6 +3,7 @@
 using System.Net.NetworkInformation;
 using NetDisc.Core.Adapters;
 using NetDisc.Core.Logging;
+using NetDisc.Core.Processes;
 using NetDisc.Core.Switching;
 
 namespace NetDisc.Core.Tests;
@@ -160,6 +161,76 @@ internal sealed class TemporaryDirectory : IDisposable
         }
         catch (UnauthorizedAccessException)
         {
+        }
+    }
+}
+
+/// <summary>
+/// Process runner that records the command line it was given and can apply the
+/// requested change to the fake catalog, so the switcher's state re-read sees it.
+/// </summary>
+internal sealed class FakeProcessRunner : IProcessRunner
+{
+    private readonly FakeCatalog _catalog;
+
+    public FakeProcessRunner(FakeCatalog catalog) => _catalog = catalog;
+
+    public List<(string FileName, string[] Arguments)> Calls { get; } = new();
+
+    /// <summary>Result returned for every call.</summary>
+    public ProcessResult Result { get; set; } = new(0, string.Empty, string.Empty, TimedOut: false);
+
+    /// <summary>When true, a successful call applies the requested state to the catalog.</summary>
+    public bool AppliesStateChange { get; set; } = true;
+
+    public Task<ProcessResult> RunAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add((fileName, System.Linq.Enumerable.ToArray(arguments)));
+
+        if (AppliesStateChange && Result.Succeeded)
+        {
+            Apply(arguments);
+        }
+
+        return Task.FromResult(Result);
+    }
+
+    private void Apply(IReadOnlyList<string> arguments)
+    {
+        string? connectionName = null;
+        bool? enabled = null;
+
+        foreach (var argument in arguments)
+        {
+            if (argument.StartsWith("name=", StringComparison.Ordinal))
+            {
+                connectionName = argument["name=".Length..];
+            }
+            else if (string.Equals(argument, "admin=enabled", StringComparison.Ordinal))
+            {
+                enabled = true;
+            }
+            else if (string.Equals(argument, "admin=disabled", StringComparison.Ordinal))
+            {
+                enabled = false;
+            }
+        }
+
+        if (connectionName is null || enabled is null)
+        {
+            return;
+        }
+
+        foreach (var adapter in _catalog.Adapters)
+        {
+            if (string.Equals(adapter.ConnectionName, connectionName, StringComparison.Ordinal))
+            {
+                adapter.Enabled = enabled.Value;
+            }
         }
     }
 }
