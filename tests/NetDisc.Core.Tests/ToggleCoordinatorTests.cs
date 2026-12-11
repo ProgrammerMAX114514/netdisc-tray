@@ -141,6 +141,122 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
+    public async Task UnobservedDisableKeepsTheJournal()
+    {
+        // The failure seen on hardware: the command reported success, the device
+        // really was disabled, the state could not be read back, and the rollback
+        // list was empty. Reporting RolledBack here would delete the only record
+        // of a machine that is still offline.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("A", enabled: true);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (_, _) =>
+            {
+                // The command took effect; the state read did not see it.
+                adapter.Enabled = false;
+                return new SwitchResult(SwitchOutcome.StateNotObserved, 0, null);
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.False(log.Contains("toggle.rollback_completed"));
+    }
+
+    [Fact]
+    public async Task RollbackThatReportsSuccessButLeavesTheDeviceDisabledKeepsTheJournal()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var first = catalog.Add("A", enabled: true);
+        catalog.Add("B", enabled: true);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (target, enabled) =>
+            {
+                if (target.ConnectionName == "B")
+                {
+                    return Rejected;
+                }
+
+                if (!enabled)
+                {
+                    first.Enabled = false;
+                    return Success;
+                }
+
+                // The re-enable command was accepted but the device stayed down.
+                return Success;
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.False(first.Enabled);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task AdapterThatDisappearedDuringRollbackDoesNotPinTheStateAtFaulted()
+    {
+        // A USB adapter unplugged between the disable and the rollback must not
+        // keep the journal forever: the next start could never enable it.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var first = catalog.Add("A", enabled: true);
+        catalog.Add("B", enabled: true);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (target, enabled) =>
+            {
+                if (target.ConnectionName == "B")
+                {
+                    return Rejected;
+                }
+
+                if (!enabled)
+                {
+                    first.Enabled = false;
+                    return Success;
+                }
+
+                catalog.Adapters.Remove(first);
+                return new SwitchResult(SwitchOutcome.AdapterNotFound, null, null);
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.RolledBack, result.Outcome);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.False(journal.Exists);
+        Assert.True(log.Contains("toggle.enable_missing"));
+    }
+
+    [Fact]
     public async Task ConcurrentRequestIsRejectedWhileAnotherIsRunning()
     {
         using var directory = new TemporaryDirectory();

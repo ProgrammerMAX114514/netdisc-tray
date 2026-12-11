@@ -88,6 +88,13 @@ internal sealed class FakeSwitcher : IAdapterSwitcher
     /// <summary>Return value for the next call; succeed and apply the change when null.</summary>
     public Func<SwitchTarget, bool, SwitchResult>? Behaviour { get; set; }
 
+    /// <summary>
+    /// When true, a successful result is applied to the catalog. Set to false to
+    /// model a command that reports success and changes nothing, or one whose
+    /// effect the test applies itself inside <see cref="Behaviour"/>.
+    /// </summary>
+    public bool AppliesOnSuccess { get; set; } = true;
+
     /// <summary>Optional gate the call awaits after it has been recorded.</summary>
     public Task? Delay { get; set; }
 
@@ -106,7 +113,7 @@ internal sealed class FakeSwitcher : IAdapterSwitcher
         var result = Behaviour?.Invoke(target, enabled)
             ?? new SwitchResult(SwitchOutcome.Succeeded, 0, null);
 
-        if (result.Succeeded)
+        if (result.Succeeded && AppliesOnSuccess)
         {
             foreach (var adapter in _catalog.Adapters)
             {

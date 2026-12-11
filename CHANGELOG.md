@@ -42,6 +42,19 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   which fixes path splitting and CRLF whitespace detection and exempts Chinese
   documentation (`.zh` file names) from the ASCII rule only.
 
+### Fixed
+
+- A disabled adapter was reported as enabled as long as the network stack kept
+  returning its interface, so a switch could not observe its own result and
+  failed with `StateNotObserved` on a device it had just disabled. The enabled
+  flag now comes from WMI `NetEnabled`, not from the presence of an interface.
+- A failed switch cleared the journal when the rollback list happened to be
+  empty, which claimed the machine had been restored while the first adapter
+  could still be offline. The outcome is now verified by reading the adapters
+  back, and the journal is kept unless every target is confirmed enabled.
+- An adapter that disappeared before the rollback is no longer treated as a
+  failed restore, so an unplugged USB adapter cannot pin the state at `Faulted`.
+
 ## [0.1.0]
 
 Not released yet. The first tag will carry the features listed under

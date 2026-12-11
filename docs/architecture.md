@@ -49,6 +49,23 @@ Ambiguity is resolved towards exclusion. Disabling a virtual adapter breaks VPN
 or container networking, whereas a missed physical adapter is visible through
 the read-only diagnostics and can be corrected in a follow-up change.
 
+### Where the enabled state comes from
+
+`WindowsAdapterCatalog` merges two views: `NetworkInterface` for the interface
+type and the hardware address, WMI `Win32_NetworkAdapter` for the PnP device id,
+the `PhysicalAdapter` flag and `NetEnabled`.
+
+The enabled flag is `NetEnabled`, never the presence of a network interface.
+Windows keeps returning an interface for a device it has just disabled, with the
+media state down, so presence would report a disabled adapter as enabled - and a
+switch that reads its own result back would never observe the change it just
+made. A device with no WMI row falls back to enabled, which is the behaviour of a
+machine where WMI is unavailable.
+
+A device that drops out of the network stack entirely is still listed, from its
+WMI row, with `IsEnabled` from `NetEnabled`. That row is how recovery finds an
+adapter the tool disabled itself.
+
 ## Switching
 
 1. Enumerate adapters and keep the classified physical ones that are currently
@@ -64,8 +81,12 @@ the read-only diagnostics and can be corrected in a follow-up change.
 4. A connection name that is empty, contains a control character or contains a
    quote is refused before any process starts.
 5. If a step fails, the adapters already changed are enabled again without the
-   caller's cancellation token. A rollback that also fails leaves the tool in
-   `Faulted` and keeps the journal for the next start.
+   caller's cancellation token. The enable result is not trusted on its own:
+   every target is read back, and the journal is kept unless all of them are
+   confirmed enabled. A target that is no longer present counts as restored,
+   because the next start could never enable it.
+   A rollback that also fails leaves the tool in `Faulted` and keeps the journal
+   for the next start.
 
 Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never

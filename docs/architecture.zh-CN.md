@@ -45,6 +45,19 @@ NetDisc.Core（不引用 WinForms）
 不确定时一律排除：误禁虚拟网卡会破坏 VPN 或容器网络，而漏判一块物理网卡可以
 通过只读诊断发现，并在后续变更中修正。
 
+### 启用状态来自哪里
+
+`WindowsAdapterCatalog` 合并两份视图：`NetworkInterface` 提供接口类型与硬件地址，
+WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `NetEnabled`。
+
+启用标记取自 `NetEnabled`，绝不取自"网络栈里有没有这个接口"。设备刚被禁用时，
+Windows 仍会返回它的接口对象、媒体状态为断开；若以是否存在作为启用证据，就会把
+已禁用的网卡报成启用，而靠回读状态确认结果的切换永远观察不到自己刚做的改动。
+WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级行为一致。
+
+完全从网络栈消失的设备仍会依据 WMI 记录列出，`IsEnabled` 取自 `NetEnabled`。正是
+这一行记录，让恢复路径能找到被本工具自己禁用的网卡。
+
 ## 切换流程
 
 1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。
@@ -53,7 +66,9 @@ NetDisc.Core（不引用 WinForms）
    `netsh interface set interface name=<名称> admin=disabled|enabled`。命令超时 20 秒，
    随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。
 4. 连接名为空、含控制字符或含引号的，在任何进程启动之前直接拒绝。
-5. 任一步失败则回滚已改动的网卡，且回滚不受调用方取消影响；回滚也失败则进入
+5. 任一步失败则回滚已改动的网卡，且回滚不受调用方取消影响；回滚命令的成功不被
+   单独采信——所有目标都会被回读，只有确认全部处于启用状态才清除状态日志。已经
+   不在机器上的目标视为已恢复，因为下次启动也无法启用它。回滚也失败则进入
    `Faulted`，保留日志待下次启动处理。
 
 结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、

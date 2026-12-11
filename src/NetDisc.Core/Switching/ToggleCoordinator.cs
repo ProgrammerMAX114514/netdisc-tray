@@ -124,13 +124,15 @@ public sealed class ToggleCoordinator : IDisposable
                 catch (OperationCanceledException)
                 {
                     var rollbackSucceeded = await RollbackAsync(disabled).ConfigureAwait(false);
+                    var cancelledBackOnline = rollbackSucceeded
+                        && await AllEnabledAsync(targets, CancellationToken.None).ConfigureAwait(false);
 
-                    if (rollbackSucceeded)
+                    if (cancelledBackOnline)
                     {
                         _journal.Clear();
                     }
 
-                    SetState(rollbackSucceeded ? ToggleState.Connected : ToggleState.Faulted);
+                    SetState(cancelledBackOnline ? ToggleState.Connected : ToggleState.Faulted);
                     throw;
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -153,7 +155,15 @@ public sealed class ToggleCoordinator : IDisposable
 
                 var restored = await RollbackAsync(disabled).ConfigureAwait(false);
 
-                if (restored)
+                // Rollback reporting success only means the enable commands were
+                // accepted. The state has to be read back: a command can report
+                // success and leave the device where it was, and the rollback
+                // list is empty when the very first adapter is the one that
+                // failed, which is the case this check exists for.
+                var backOnline = restored
+                    && await AllEnabledAsync(targets, cancellationToken).ConfigureAwait(false);
+
+                if (backOnline)
                 {
                     // The machine is back to the state it was in before the
                     // request, so the journal would describe nothing real.
@@ -162,14 +172,15 @@ public sealed class ToggleCoordinator : IDisposable
                 }
                 else
                 {
-                    // Something is still disabled. Keep the journal so the next
-                    // start enables exactly what this tool disabled.
+                    // At least one target may still be disabled. Keep the
+                    // journal, which records every target, so the next start
+                    // enables exactly what this operation could have disabled.
                     SetState(ToggleState.Faulted);
                 }
 
                 return new ToggleResult(
                     State,
-                    restored ? ToggleOutcome.RolledBack : ToggleOutcome.PartialFailure,
+                    backOnline ? ToggleOutcome.RolledBack : ToggleOutcome.PartialFailure,
                     result.Outcome.ToString());
             }
 
@@ -405,6 +416,16 @@ public sealed class ToggleCoordinator : IDisposable
                 result = new SwitchResult(SwitchOutcome.CommandFailed, null, exception.GetType().Name);
             }
 
+            if (result.Outcome == SwitchOutcome.AdapterNotFound)
+            {
+                // The device is gone rather than disabled: a USB adapter that was
+                // unplugged, or one removed while the journal survived. Enabling
+                // it is impossible, and keeping the journal for it would pin the
+                // next start at Faulted forever.
+                _log.LogWarning("toggle.enable_missing", ("name", target.ConnectionName));
+                continue;
+            }
+
             if (!result.Succeeded)
             {
                 allSucceeded = false;
@@ -440,6 +461,74 @@ public sealed class ToggleCoordinator : IDisposable
 
         return restored;
     }
+
+    /// <summary>
+    /// Reads the adapters back and reports whether every target is enabled. A
+    /// target that is no longer present counts as restored, for the same reason
+    /// <see cref="EnableAllAsync"/> does not fail on it.
+    /// </summary>
+    private async Task<bool> AllEnabledAsync(List<SwitchTarget> targets, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<AdapterSnapshot> snapshots;
+
+        try
+        {
+            snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // Not being able to read the state is not the same as the state being
+            // restored, so the caller must keep the journal.
+            _log.LogError("toggle.verify_failed", exception);
+            return false;
+        }
+
+        foreach (var target in targets)
+        {
+            var snapshot = Find(snapshots, target);
+
+            if (snapshot is not null && !snapshot.IsEnabled)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static AdapterSnapshot? Find(IReadOnlyList<AdapterSnapshot> snapshots, SwitchTarget target)
+    {
+        AdapterSnapshot? byInterfaceId = null;
+
+        foreach (var snapshot in snapshots)
+        {
+            var facts = snapshot.Facts;
+
+            if (!string.IsNullOrWhiteSpace(target.PnpDeviceId)
+                && !string.IsNullOrWhiteSpace(facts.PnpDeviceId)
+                && string.Equals(facts.PnpDeviceId, target.PnpDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return snapshot;
+            }
+
+            if (byInterfaceId is null
+                && string.Equals(
+                    NormalizeId(facts.InterfaceId),
+                    NormalizeId(target.InterfaceId),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                byInterfaceId = snapshot;
+            }
+        }
+
+        return byInterfaceId;
+    }
+
+    private static string NormalizeId(string value) => value.Trim().Trim('{', '}');
 
     private bool TryEnter()
     {

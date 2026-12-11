@@ -119,6 +119,10 @@ Expected:
 
 Record: the exact `adapters=` count, and the adapter names that disappeared.
 
+The count covers adapters that were enabled when the switch started. A device
+that was already disabled is not a target: it must not be disabled again, and it
+must not appear in the journal.
+
 ### TC-06 Adapter state while disconnected
 
 Steps:
@@ -250,6 +254,25 @@ not mistake them for untested code:
 
 Do not try to provoke these by editing the registry or the driver state.
 
+### TC-14 One adapter already disabled is not a target
+
+Steps:
+
+1. Disable one physical adapter from Device Manager, leaving the others enabled.
+2. Choose `Disconnect`.
+3. Inspect `state.json` and the log.
+4. Choose `Reconnect`.
+
+Expected:
+
+- `adapters=` equals the number of adapters that were enabled, not the total.
+- The journal has one entry per adapter that was disabled by this operation, and
+  none for the adapter that was already off.
+- The already-disabled adapter is still disabled after the reconnect: the tool
+  restores what it changed, not everything that is off.
+- The status line after the disconnect does not count the adapter that was
+  already disabled.
+
 ## Recovering without the tray
 
 If the tray cannot be used, enable the adapters from an elevated prompt. Use the
@@ -262,6 +285,11 @@ netsh interface set interface name="<connection name>" admin=enabled
 Device Manager works too: right click the adapter, `Enable device`. Enabling an
 adapter the tool never touched is harmless; the journal is cleared on the next
 successful start.
+
+If a failed switch shows the dialog that says at least one adapter kept its new
+state, the journal is still on disk by design: start the application again and
+startup reconciliation enables exactly what the journal records. Do not delete
+`state.json` to make the dialog go away.
 
 ## What to send back
 
