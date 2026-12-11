@@ -36,6 +36,9 @@ public enum ToggleOutcome
     /// <summary>The journal could not be written, so nothing was touched.</summary>
     JournalWriteFailed,
 
+    /// <summary>An explicit reconnect found no journal, so nothing was touched.</summary>
+    JournalMissing,
+
     /// <summary>The operation failed and the adapters already changed were restored.</summary>
     RolledBack,
 

@@ -175,6 +175,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private async void OnToggle(object? sender, EventArgs e)
     {
+        // Every part of the handler runs behind this boundary. An exception that
+        // reaches the message loop from an async void handler tears down the
+        // thread that owns the tray icon, and the user would see the icon
+        // disappear with no explanation.
+        try
+        {
+            await RunToggleAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            _log.LogError("tray.toggle_handler_failed", exception);
+        }
+    }
+
+    private async Task RunToggleAsync()
+    {
         if (_switching)
         {
             return;
@@ -182,45 +198,56 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _switching = true;
 
-        // The request can take several seconds: netsh runs once per adapter and
-        // each result is verified against the device state. Showing the busy
-        // glyph before the call is what tells the user the click registered.
-        var disconnecting = _coordinator.State is not (ToggleState.Disconnected or ToggleState.Faulted);
-        SetIcon(TrayIconState.Busy);
-        _statusItem.Text = disconnecting ? Strings.StatusDisconnecting : Strings.StatusReconnecting;
-        _icon.Text = Strings.TooltipBusy;
-        _toggleItem.Enabled = false;
-
-        ToggleResult result;
-
         try
         {
-            result = await _coordinator.ToggleAsync().ConfigureAwait(true);
-        }
-        catch (Exception exception)
-        {
-            // An async void handler must not let an exception reach the message
-            // loop: it would tear down the thread that owns the tray icon.
-            _log.LogError("tray.toggle_exception", exception);
-            result = new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
+            // The request can take several seconds: netsh runs once per adapter
+            // and each result is verified against the device state. Showing the
+            // busy glyph before the call is what tells the user the click
+            // registered.
+            var disconnecting = _coordinator.State is not (ToggleState.Disconnected or ToggleState.Faulted);
+            SetIcon(TrayIconState.Busy);
+            _statusItem.Text = disconnecting ? Strings.StatusDisconnecting : Strings.StatusReconnecting;
+            _icon.Text = Strings.TooltipBusy;
+            _toggleItem.Enabled = false;
+
+            ToggleResult result;
+
+            try
+            {
+                result = await _coordinator.ToggleAsync().ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                _log.LogError("tray.toggle_exception", exception);
+                result = new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
+            }
+
+            _log.LogInfo("tray.toggle", ("state", result.State.ToString()), ("outcome", result.Outcome.ToString()));
+
+            try
+            {
+                await RefreshStatusAsync().ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                // The switch already happened. Failing to repaint the menu must
+                // not be reported as a failed switch.
+                _log.LogError("tray.refresh_failed", exception);
+            }
+
+            if (!result.Succeeded)
+            {
+                _log.LogWarning("tray.toggle_failed", ("outcome", result.Outcome.ToString()), ("detail", result.Detail));
+                MessageBox.Show(
+                    Strings.ToggleFailedMessage(result.Outcome, result.Detail),
+                    Strings.AppName,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
         }
         finally
         {
             _switching = false;
-        }
-
-        _log.LogInfo("tray.toggle", ("state", result.State.ToString()), ("outcome", result.Outcome.ToString()));
-
-        await RefreshStatusAsync();
-
-        if (!result.Succeeded)
-        {
-            _log.LogWarning("tray.toggle_failed", ("outcome", result.Outcome.ToString()), ("detail", result.Detail));
-            MessageBox.Show(
-                Strings.ToggleFailedMessage(result.Outcome, result.Detail),
-                Strings.AppName,
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
         }
     }
 

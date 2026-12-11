@@ -141,6 +141,32 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
+    public async Task ToggleDisconnectsWhileConnectedAndReconnectsOtherwise()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var down = await coordinator.ToggleAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, down.Outcome);
+        Assert.Equal(ToggleState.Disconnected, down.State);
+        Assert.Equal((adapter.ConnectionName, false), switcher.Calls[0]);
+
+        var up = await coordinator.ToggleAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, up.Outcome);
+        Assert.Equal(ToggleState.Connected, up.State);
+        Assert.Equal((adapter.ConnectionName, true), switcher.Calls[1]);
+        Assert.False(journal.Exists);
+    }
+
+    [Fact]
     public async Task UnobservedDisableKeepsTheJournal()
     {
         // The failure seen on hardware: the command reported success, the device
@@ -316,8 +342,12 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
-    public async Task ReconnectWithoutJournalEnablesDisabledPhysicalAdapters()
+    public async Task ReconnectWithoutJournalChangesNothing()
     {
+        // An explicit reconnect without a journal must not enable adapters the
+        // tool has no record of. A user disable made outside this tool looks the
+        // same as a tool disable once the journal is gone, and the security
+        // policy promises the tool never guesses between them.
         using var directory = new TemporaryDirectory();
         var log = new RecordingLog();
         var catalog = new FakeCatalog();
@@ -329,8 +359,10 @@ public sealed class ToggleCoordinatorTests
 
         var result = await coordinator.ReconnectAsync();
 
-        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
-        Assert.True(adapter.Enabled);
+        Assert.Equal(ToggleOutcome.JournalMissing, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.False(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
         Assert.True(log.Contains("toggle.journal_missing_on_reconnect"));
     }
 

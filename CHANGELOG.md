@@ -34,6 +34,14 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ### Changed
 
+- Reconnect no longer enables every disabled physical adapter when the state
+  journal is missing. It reports `JournalMissing` and touches nothing, because
+  after the journal is gone a disable this tool made and a disable the user made
+  are indistinguishable. The previous behaviour contradicted the guarantee
+  stated in `SECURITY.md`.
+- The status line reads `Status: connected (no adapters)` instead of
+  `(0 adapters)` when no physical adapter is enabled.
+
 - CI now runs the real build, unit tests, formatting check, text hygiene gate
   and a single-file publish, replacing the previous failing skeleton.
 - GitHub Actions moved to Node 24 capable majors: `checkout` v7,

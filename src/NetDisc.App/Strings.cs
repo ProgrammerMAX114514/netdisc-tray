@@ -52,10 +52,14 @@ internal static class Strings
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
     public static string StatusConnected(int adapters) =>
-        string.Create(CultureInfo.InvariantCulture, $"Status: connected ({adapters} adapters)");
+        adapters == 0
+            ? "Status: connected (no adapters)"
+            : string.Create(CultureInfo.InvariantCulture, $"Status: connected ({adapters} adapters)");
 
     public static string TooltipConnected(int adapters) =>
-        string.Create(CultureInfo.InvariantCulture, $"NetDisc: connected, {adapters} adapters");
+        adapters == 0
+            ? "NetDisc: connected, no adapters"
+            : string.Create(CultureInfo.InvariantCulture, $"NetDisc: connected, {adapters} adapters");
 
     /// <summary>
     /// Explains a failed switch in terms of what the machine is doing now, not
@@ -71,6 +75,8 @@ internal static class Strings
                 "The switch did not finish and at least one adapter kept its new state. Reconnect from the menu, or enable the adapter from Windows settings. The next start also reconciles the state journal.",
             ToggleOutcome.JournalWriteFailed =>
                 "The state journal could not be written, so no adapter was changed. The machine is still in the state it was in before the request.",
+            ToggleOutcome.JournalMissing =>
+                "There is no record of an earlier disconnect, so nothing was changed. The adapters may have been disabled outside this tool; enable them from Windows settings, or restart the application if a journal was left behind.",
             _ =>
                 "The switch failed unexpectedly. The log folder has the details.",
         };

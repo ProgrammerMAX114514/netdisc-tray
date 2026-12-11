@@ -125,7 +125,7 @@ public sealed class ToggleCoordinator : IDisposable
                 {
                     var rollbackSucceeded = await RollbackAsync(disabled).ConfigureAwait(false);
                     var cancelledBackOnline = rollbackSucceeded
-                        && await AllEnabledAsync(targets, CancellationToken.None).ConfigureAwait(false);
+                        && await AllEnabledAsync(targets).ConfigureAwait(false);
 
                     if (cancelledBackOnline)
                     {
@@ -160,8 +160,13 @@ public sealed class ToggleCoordinator : IDisposable
                 // success and leave the device where it was, and the rollback
                 // list is empty when the very first adapter is the one that
                 // failed, which is the case this check exists for.
+                //
+                // No cancellation token, for the same reason the rollback takes
+                // none: a verification that stops halfway cannot tell a
+                // restored machine from a half-restored one, and that answer is
+                // what decides whether the journal survives.
                 var backOnline = restored
-                    && await AllEnabledAsync(targets, cancellationToken).ConfigureAwait(false);
+                    && await AllEnabledAsync(targets).ConfigureAwait(false);
 
                 if (backOnline)
                 {
@@ -224,12 +229,15 @@ public sealed class ToggleCoordinator : IDisposable
             }
             else
             {
-                // No journal, but the user asked to reconnect. Enable whatever
-                // physical adapter is disabled right now; this is the only case
-                // where the tool enables an adapter it has no record of, and it
-                // only happens on an explicit request.
+                // No journal means there is no record of what this tool
+                // disabled, and the tool does not guess. Enabling every
+                // disabled physical adapter would also undo a disable the user
+                // made on purpose, and it would contradict the guarantee the
+                // security policy states. The user gets a failure that says so,
+                // and can enable the adapter from Windows settings.
                 _log.LogWarning("toggle.journal_missing_on_reconnect");
-                targets = await SelectDisabledAsync(cancellationToken).ConfigureAwait(false);
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.JournalMissing, read.Status.ToString());
             }
 
             if (targets.Count == 0)
@@ -380,22 +388,6 @@ public sealed class ToggleCoordinator : IDisposable
         }
     }
 
-    private async Task<List<SwitchTarget>> SelectDisabledAsync(CancellationToken cancellationToken)
-    {
-        var snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
-        var targets = new List<SwitchTarget>();
-
-        foreach (var snapshot in snapshots)
-        {
-            if (snapshot.Classification.Include && !snapshot.IsEnabled)
-            {
-                targets.Add(SwitchTarget.From(snapshot));
-            }
-        }
-
-        return targets;
-    }
-
     private async Task<bool> EnableAllAsync(List<SwitchTarget> targets)
     {
         var allSucceeded = true;
@@ -467,17 +459,17 @@ public sealed class ToggleCoordinator : IDisposable
     /// target that is no longer present counts as restored, for the same reason
     /// <see cref="EnableAllAsync"/> does not fail on it.
     /// </summary>
-    private async Task<bool> AllEnabledAsync(List<SwitchTarget> targets, CancellationToken cancellationToken)
+    /// <remarks>
+    /// This runs without the caller's cancellation token: it answers "is the
+    /// machine back online", and a cancelled answer would be read as "no".
+    /// </remarks>
+    private async Task<bool> AllEnabledAsync(List<SwitchTarget> targets)
     {
         IReadOnlyList<AdapterSnapshot> snapshots;
 
         try
         {
-            snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            snapshots = await _catalog.EnumerateAsync().ConfigureAwait(false);
         }
         catch (Exception exception)
         {
