@@ -64,10 +64,38 @@ tag keeps patch releases flowing while staying reviewable in the diff.
 dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 ```
 
+The default output is the adapter list. Three flags answer a single question, and
+none of them changes network state or writes to the state directory:
+
+| Flag | Output |
+| --- | --- |
+| `--list-adapters` | the same list, printed even when another flag is present |
+| `--plan` | what a disconnect would disable, and what the next start would restore |
+| `--status` | one line: `state=connected|disconnected|faulted journal=<status>` |
+
+`--plan` and `--status` read `state.json` directly rather than through
+`StateJournal.Read`, because that method moves an unusable file aside and a
+diagnostic must not change anything.
+
 `--require-physical` makes the tool exit with code 3 when no adapter reaches
 `High` confidence. Do not use that flag on a hosted CI runner: those machines
 are virtual, their adapters sit on the `VMBUS` bus, and the classifier excludes
 them by design.
+
+## Manual testing on hardware
+
+The unit tests run against fakes, so they cannot show that `netsh` disables a
+real adapter or that Windows keeps it disabled across a restart.
+[docs/testing.md](testing.md) lists the cases, the expected tray state and log
+line for each, and how to restore connectivity when the tray cannot be used.
+
+Two rules for anyone running them:
+
+- Use a machine whose loss of connectivity is acceptable: a snapshot, a restore
+  point, and a local console. A remote session ends at the first successful
+  disconnect.
+- Keep `state.json` and the log file when a case fails. They are the only record
+  of what the tool believed it was doing.
 
 ## Pull requests
 

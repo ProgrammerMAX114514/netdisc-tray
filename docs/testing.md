@@ -1,0 +1,326 @@
+# Testing on hardware
+
+The unit tests cover classification, the journal, process execution and the
+coordinator against fakes. They cannot show that `netsh` disables the adapters
+this machine really has, or that Windows keeps them disabled across a restart.
+Both questions need real adapters.
+
+Run these cases on a machine you can restore: a virtual machine with a snapshot,
+or a physical machine with a restore point and a local console. A tester who
+loses connectivity loses a remote session with it.
+
+## What a switch changes
+
+Disconnecting runs once per included adapter:
+
+```
+netsh interface set interface name="<connection name>" admin=disabled
+```
+
+The result is verified against the device state, not against the exit code. The
+state journal is written before the first adapter is touched. Nothing else is
+modified: no firewall rule, no DNS setting, no route entry.
+
+Reconnecting enables the adapters recorded in the journal and then deletes it.
+
+## Order of the cases
+
+Cases TC-01 to TC-04 are read-only and can run in any order. TC-05 takes the
+machine offline; TC-06 to TC-09 depend on it. Run TC-05 only from a local
+console, or on a machine whose loss of connectivity you can tolerate.
+
+## Cases
+
+### TC-01 Classify without touching anything
+
+Steps:
+
+1. Open a terminal without elevation.
+2. Run `dotnet run --project tools/NetDisc.Selftest -c Release -- --plan`.
+3. Run `Get-NetAdapter | Format-Table Name, Status, AdminStatus` before and
+   after.
+
+Expected:
+
+- Exit code `0`, no elevation prompt, no UAC dialog.
+- The plan lists every included adapter with `keep`, each excluded one with
+  `skip` and a reason.
+- `Get-NetAdapter` output is identical before and after.
+- No file appears or changes under `%LOCALAPPDATA%\NetDiscTray`.
+
+Record: the adapter names in the plan, and whether the count matches the number
+of physical adapters the machine has.
+
+### TC-02 Status and journal are readable without elevation
+
+Steps:
+
+1. Run `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`.
+2. Run it again after TC-05 (disconnected) if the tool is still built.
+
+Expected: exit code `0`, no prompt, and the output reports whether a state
+journal exists and what it contains. A missing journal is not an error.
+
+### TC-03 Launch from a fresh profile
+
+Steps:
+
+1. Delete `%LOCALAPPDATA%\NetDiscTray\state.json` if it exists.
+2. Start the published executable. Accept the elevation prompt.
+3. Hover the tray icon, then right click it.
+
+Expected:
+
+- One tray icon appears within a second: green circle with a white tick.
+- Tooltip reads `NetDisc: connected, <N> adapters`, where N is the number of
+  enabled physical adapters.
+- The menu contains, from top to bottom: a greyed status line reading
+  `Status: connected (<N> adapters)`, `Disconnect`, a separator,
+  `Open log folder`, `Exit`.
+- `Disconnect` is enabled and clickable.
+- The log contains `app.start` followed by `catalog.snapshot` with
+  `adapters=` and `physical_enabled=`.
+
+### TC-04 Single instance
+
+Steps:
+
+1. With the tray running, start the executable a second time.
+
+Expected: a message box says `NetDisc Tray is already running.`; the second
+process exits with code `1`; the first tray icon is unaffected; the log gains
+`app.already_running`.
+
+### TC-05 Disconnect from the menu
+
+This case removes connectivity. Do not run it over RDP or any remote session.
+
+Steps:
+
+1. Note the current `Get-NetAdapter` state.
+2. Right click the tray icon and choose `Disconnect`.
+3. Wait for the menu to become usable again.
+
+Expected:
+
+- Immediately after the click: the icon turns amber with three dots, the status
+  line reads `Status: disconnecting`, `Disconnect` is greyed out.
+- Within a few seconds: the icon becomes red with a white slash, the status line
+  reads `Status: disconnected`, the menu item now reads `Reconnect`.
+- Tooltip reads `NetDisc: disconnected`.
+- Windows reports no network; a browser request fails.
+- The log contains `adapter.switched` for each adapter, then
+  `toggle.disconnected` with `adapters=<N>`, then
+  `tray.toggle state=Disconnected outcome=Completed`.
+- `%LOCALAPPDATA%\NetDiscTray\state.json` exists and contains `version=1`,
+  `mode=0`, `updated_utc`, and one entry per adapter with
+  `pnp_device_id`, `interface_id`, `connection_name`, `was_enabled=true`.
+- No error dialog appears.
+
+Record: the exact `adapters=` count, and the adapter names that disappeared.
+
+The count covers adapters that were enabled when the switch started. A device
+that was already disabled is not a target: it must not be disabled again, and it
+must not appear in the journal.
+
+### TC-06 Adapter state while disconnected
+
+Steps:
+
+1. While disconnected, run `Get-NetAdapter | Format-Table Name, Status, AdminStatus`.
+
+Expected: every included adapter reports `Disabled` / `Disabled`. Loopback,
+tunnel and virtual adapters are untouched: their status is whatever it was
+before TC-05. `Get-NetAdapter` still runs because it is a local query.
+
+Record: the status of each adapter, named, and whether any virtual adapter
+changed.
+
+### TC-07 Reconnect from the menu
+
+Steps:
+
+1. Right click the tray icon and choose `Reconnect`.
+2. Wait for the menu to become usable again.
+3. Open a browser tab.
+
+Expected:
+
+- The icon turns amber, the status line reads `Status: reconnecting`, then the
+  icon returns to green and the status line to
+  `Status: connected (<N> adapters)`.
+- The menu item reads `Disconnect` again.
+- The log contains `adapter.switched` for each adapter, then
+  `toggle.reconnected` with `adapters=<N>`.
+- `state.json` is gone.
+- Connectivity returns. Wi-Fi may take several seconds to reassociate with the
+  saved network; Ethernet returns as soon as the adapter is enabled.
+- No error dialog appears.
+
+### TC-08 Kill the process while disconnected, then restart
+
+This is the fail-open case: a process that dies while the machine is offline
+must not leave it offline.
+
+Steps:
+
+1. Disconnect with TC-05.
+2. Confirm `state.json` exists and the machine is offline.
+3. Terminate the process without letting it exit cleanly, for example
+   `taskkill /IM NetDiscTray.exe /F`.
+4. Confirm the machine is still offline and `state.json` still exists.
+5. Start the executable again.
+
+Expected:
+
+- The log gains `toggle.recovering_on_start` with `adapters=<N>`, then
+  `toggle.recovered_on_start`, then `app.recovery outcome=Completed`.
+- Adapters are enabled before the tray icon appears, so the icon never shows
+  disconnected after recovery.
+- `state.json` is deleted.
+- Connectivity returns without any menu action.
+
+### TC-09 Restart the machine while disconnected
+
+Windows keeps a disabled device disabled across a restart. This case proves the
+journal survives it.
+
+Steps:
+
+1. Disconnect with TC-05.
+2. Restart Windows normally.
+3. Sign in, then start the executable. Automatic start at logon is not
+   implemented yet, so this is a manual step.
+4. Repeat TC-05 and TC-07 once more to confirm the engine still works after the
+   restart.
+
+Expected: same as TC-08. Adapters are enabled during startup reconciliation, the
+journal is deleted, and the tray shows connected.
+
+### TC-10 Nothing to disable
+
+Steps:
+
+1. Disable every physical adapter from Device Manager.
+2. Start the tray application and choose `Disconnect`.
+
+Expected:
+
+- No journal file is written.
+- The status line stays `Status: connected (0 adapters)` and no error dialog
+  appears.
+- The log contains `toggle.nothing_to_disable`.
+- Enabling the adapters again from Device Manager restores connectivity.
+
+### TC-11 A corrupt journal is quarantined
+
+Steps:
+
+1. Disconnect with TC-05, or create the directory by starting the application
+   once.
+2. Stop the application.
+3. Write plain text that is not JSON into
+   `%LOCALAPPDATA%\NetDiscTray\state.json`.
+4. Start the application.
+
+Expected:
+
+- The file is renamed to `state.json.corrupt-<timestamp>`.
+- The application starts normally, shows the green icon, and enables nothing.
+- The log contains `state.quarantined`.
+
+### TC-12 The log holds no personal data
+
+Steps: open the newest file in `%LOCALAPPDATA%\NetDiscTray\logs` after TC-05 and
+TC-07.
+
+Expected: timestamps and event names, plus the fields each event carries:
+adapter counts, connection names, the requested state, outcomes, exit codes and
+detail strings. Classification reasons appear in the diagnostic report, not the
+log. No MAC address, SSID, IP address, host name or user name.
+
+### TC-13 Not every failure can be produced by hand
+
+The paths below are covered by unit tests and are listed here so a tester does
+not mistake them for untested code:
+
+- `netsh` returning a non-zero exit code, or the state not changing after it
+  returns (`adapter.command_failed`, `adapter.state_not_observed`).
+- A connection name containing a quote or a control character
+  (`adapter.rejected`, `toggle.disable_rejected`).
+- A `netsh` call that hangs past the timeout (`adapter.timeout`).
+- A switch that fails after one adapter was already disabled, followed by
+  rollback (`toggle.rollback_started`, `toggle.rollback_completed` or
+  `toggle.rollback_incomplete`).
+
+Do not try to provoke these by editing the registry or the driver state.
+
+### TC-14 One adapter already disabled is not a target
+
+Steps:
+
+1. Disable one physical adapter from Device Manager, leaving the others enabled.
+2. Choose `Disconnect`.
+3. Inspect `state.json` and the log.
+4. Choose `Reconnect`.
+
+Expected:
+
+- `adapters=` equals the number of adapters that were enabled, not the total.
+- The journal has one entry per adapter that was disabled by this operation, and
+  none for the adapter that was already off.
+- The already-disabled adapter is still disabled after the reconnect: the tool
+  restores what it changed, not everything that is off.
+- The status line after the disconnect does not count the adapter that was
+  already disabled.
+
+### TC-15 Reconnect without a journal changes nothing
+
+This is the guarantee behind `SECURITY.md`: the tool never enables an adapter it
+has no record of.
+
+Steps:
+
+1. Disconnect with TC-05.
+2. Exit the application from the menu.
+3. Delete `%LOCALAPPDATA%\NetDiscTray\state.json`.
+4. Start the application again and choose `Reconnect`.
+
+Expected:
+
+- A dialog says there is no record of an earlier disconnect and that nothing was
+  changed.
+- The adapters stay disabled, the network stays down.
+- The status line and the icon stay in the faulted state.
+- The log contains `toggle.journal_missing_on_reconnect`, and no
+  `adapter.command` follows it.
+- No journal is created.
+
+Recover by enabling the adapters from Device Manager, or with
+`netsh interface set interface name="<connection name>" admin=enabled`.
+
+## Recovering without the tray
+
+If the tray cannot be used, enable the adapters from an elevated prompt. Use the
+connection names shown by `Get-NetAdapter`:
+
+```
+netsh interface set interface name="<connection name>" admin=enabled
+```
+
+Device Manager works too: right click the adapter, `Enable device`. Enabling an
+adapter the tool never touched is harmless; the journal is cleared on the next
+successful start.
+
+If a failed switch shows the dialog that says at least one adapter kept its new
+state, the journal is still on disk by design: start the application again and
+startup reconciliation enables exactly what the journal records. Do not delete
+`state.json` to make the dialog go away.
+
+## What to send back
+
+For each case: pass or fail, the exact text of the status line and menu item, the
+adapter counts, and the log lines named above. A screenshot of the tray icon in
+each state is more useful than a description. If a case fails, keep
+`state.json` and the log file; they are the only evidence of what the tool
+believed it was doing.

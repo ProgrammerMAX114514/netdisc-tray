@@ -27,44 +27,63 @@ normally follows within 30 days; the advisory is published once a fix ships.
 
 ## What the current tree does
 
-The code in `main` does not change network state. It enumerates adapters,
-classifies them, writes a log, and shows a tray icon whose menu opens the log
-folder or exits.
+The code in this tree enumerates adapters, classifies them, writes a log, and
+shows a tray icon with one switch command: `Disconnect` while the machine is
+online, `Reconnect` after the tool disabled the adapters. The menu is the only
+way to start a switch; a double click does nothing yet.
+
+Disconnecting writes a state journal, then runs
+`netsh interface set interface name=... admin=disabled` once per included
+adapter, and verifies the device state afterwards instead of trusting the exit
+code. If an adapter fails, the adapters already disabled in that operation are
+enabled again and the journal is removed, because it would describe a state that
+no longer exists.
+
+Reconnecting and startup reconciliation both read the journal and enable exactly
+the adapters it records. With no journal, neither path enables anything: an
+explicit reconnect reports that it has no record, and a start does not touch the
+machine. Enabling every disabled adapter instead would also undo a disable the
+user made outside this tool, and the tool has no way to tell the two apart.
 
 One asymmetry is worth stating plainly: the executable manifest requests
-administrator rights already, because the switching feature that follows needs
-them. Today that elevation is not used for anything a standard user could not
-do, but the process does run with a high integrity token.
+administrator rights, so the process runs with a high integrity token at all
+times. That elevation is what lets the menu command disable a device.
 
-The realistic failure modes today are a wrong classification or an unexpected
-log entry. They are not an offline machine.
+The realistic failure modes are a wrong classification (an adapter disabled that
+should have been left alone), a switch that fails halfway, and a journal that
+cannot be written. The last two are handled: rollback restores the adapters
+already changed, and a journal that cannot be written stops the operation before
+any adapter is touched. A wrong classification is the one no code undoes on its
+own. The journal records what was disabled, so `Reconnect` and the next start
+restore it, but the adapter stays disabled until one of those two happens.
 
 ## Planned safeguards, not in force yet
 
-The following are design commitments for the switching change. None of them
-exists in the current tree, and a reader must not rely on them until that change
-is merged. The status table in `README.md` tracks the same list.
+The following are design commitments that are not in the tree. A reader must not
+rely on them until the change that implements them is merged. The status table in
+`README.md` tracks the same list.
 
-- A state journal written before the first adapter is touched, so a crash leaves
-  a record of what to restore.
-- A startup pass that re-enables whatever the tool disabled, including after a
-  reboot, because a disabled device survives one.
-- Rollback of adapters already changed when a later step in the same operation
-  fails.
 - A `--force-enable-all` escape hatch for the case where the journal is lost.
 - Refusal to run inside a Remote Desktop session unless explicitly allowed,
   because disconnecting the machine would drop the session being used to fix it.
 - A logon task with highest privileges that validates its executable path
   against user-writable locations before registering.
 
+The rest of the design is in force and is covered above: the journal is written
+before the first adapter is touched, adapters already changed are rolled back when
+a later step fails, and a journal left by an interrupted run is reconciled at the
+next start.
+
 ## Design boundaries
 
 Intentional properties of the current code:
 
 - No network access, no telemetry, no auto-update, no crash upload.
-- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps, event
-  names, adapter connection names, classification reasons and durations. It does
-  not record a MAC address, SSID, IP address, host name or user name.
+- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps and
+  event names, plus the fields each event carries: adapter counts, connection
+  names, the requested state, outcomes, exit codes, detail strings and the log
+  folder path. It does not record a MAC address, SSID, IP address, host name or
+  user name. Classification reasons appear in the diagnostic report, not the log.
 - A global mutex enforces one instance.
 - Binaries are unsigned today. When releases exist, each will publish a SHA-256
   and the release notes will explain how to verify it.
@@ -89,24 +108,22 @@ The 68 engines that did not detect it include Microsoft, Kaspersky, ESET,
 BitDefender, Fortinet, Sophos, Symantec and Trend Micro. The audit behind the
 assessment: no download API, no reflection, no decode or decryption, no embedded
 resources and no URL literal anywhere in `src/` or `tests/` - and none in the
-flagged assembly either, which was checked directly. The tree has one process
-start site, `TrayApplicationContext.TryStartShell`, which opens the log directory
-through the shell; there is no `netsh` call in it. Every file write goes to
-`%LOCALAPPDATA%\NetDiscTray` or to a temporary directory a test created for
-itself.
+flagged assembly either, which was checked directly. The tree has two process
+start sites: `TrayApplicationContext.TryStartShell`, which opens the log directory
+through the shell, and `ProcessRunner`, which runs `netsh.exe` with an argument
+list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
+directory a test created for itself.
 
 ### Why this shape attracts detections
 
 No mechanism is claimed for the recorded verdict: it was not reproduced, and the
 engine's rule is not public. What follows describes why binaries from this
-project are hard cases for heuristics, and it describes the shape the project
-will have once the switching change merges, not the shape of the file that was
-flagged.
+project are hard cases for heuristics. The flagged file was a test assembly, so
+none of it explains that particular result.
 
-- The switching executable will request administrator rights and call `netsh` to
-  disable network adapters. Process spawning plus network device manipulation is
-  a pattern it shares with software that genuinely deserves the label. Neither
-  exists in the tree today.
+- The executable requests administrator rights and runs `netsh.exe` to switch
+  network adapters. Process spawning plus network device manipulation is a
+  pattern it shares with software that genuinely deserves the label.
 - Single-file publishing extracts native libraries to a temporary directory at
   startup, which resembles a common unpacking technique.
 - Builds are unsigned. Most engines give an unsigned binary a lower benefit of
@@ -130,10 +147,13 @@ offered as one.
    twenty among seventy.
 3. Read the code paths that matter, all of which are small: adapter enumeration
    in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
-   in `FileAppLog`, and the single process start site,
+   in `FileAppLog`, and the only shell start site,
    `TrayApplicationContext.TryStartShell`, which opens a known local directory.
-   The state journal and the `netsh` call are not in the tree yet; review them
-   when the switching change merges, not before.
+   The journal is `src/NetDisc.Core/State/StateJournal.cs`, the code that decides
+   what to switch is `src/NetDisc.Core/Switching/ToggleCoordinator.cs`, and the
+   only code that runs `netsh.exe` is
+   `src/NetDisc.Core/Switching/NetshAdapterSwitcher.cs` together with
+   `src/NetDisc.Core/Processes/ProcessRunner.cs`.
 
 ### What actually helps
 
@@ -150,7 +170,7 @@ one of them would move the pattern rather than remove it.
 ## AI-generated code notice
 
 This codebase is generated with AI assistance and has not been extensively
-reviewed by a human. Review the code paths that exist today - adapter
-enumeration, the WMI query, classification, log writing, icon rendering - and,
-once they merge, the switching, journal and scheduled task paths before relying
+reviewed by a human. Review the code paths that matter - adapter enumeration, the
+WMI query, classification, log writing, icon rendering, the switch, the rollback
+and the state journal - and, once it merges, the logon task path, before relying
 on this tool in an environment you cannot afford to take offline.

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Linq;
+using System.Threading.Tasks;
+using NetDisc.Core.Adapters;
+using NetDisc.Core.Processes;
+using NetDisc.Core.Switching;
+using Xunit;
+
+namespace NetDisc.Core.Tests;
+
+/// <summary>
+/// Covers the command the switcher builds and how it classifies the outcome. No
+/// real process is started: the runner is a double, and the adapter catalog is
+/// in memory.
+/// </summary>
+public sealed class NetshAdapterSwitcherTests
+{
+    [Fact]
+    public async Task SendsTheAdapterNameAsOneArgumentWithoutConcatenation()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Local Area Connection", enabled: true);
+        var runner = new FakeProcessRunner(catalog);
+        var log = new RecordingLog();
+
+        var result = await CreateSwitcher(runner, catalog, log)
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.True(result.Succeeded);
+        var call = Assert.Single(runner.Calls);
+        Assert.Equal("netsh.exe", call.FileName);
+        Assert.Equal(
+            ["interface", "set", "interface", "name=Local Area Connection", "admin=disabled"],
+            call.Arguments);
+        Assert.False(adapter.Enabled);
+    }
+
+    [Fact]
+    public async Task RejectsAConnectionNameContainingAControlCharacter()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("bad\tname", enabled: true);
+        var runner = new FakeProcessRunner(catalog);
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.NameRejected, result.Outcome);
+        Assert.Empty(runner.Calls);
+        Assert.True(adapter.Enabled);
+    }
+
+    [Fact]
+    public async Task RejectsAConnectionNameContainingAQuote()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("name\"with quote", enabled: true);
+        var runner = new FakeProcessRunner(catalog);
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.NameRejected, result.Outcome);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task ReportsAdapterNotFoundWhenTheAdapterIsGone()
+    {
+        var catalog = new FakeCatalog();
+        var runner = new FakeProcessRunner(catalog);
+        var target = new SwitchTarget("{MISSING}", "Ethernet", @"PCI\VEN_0000&DEV_0000");
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(target, enabled: false);
+
+        Assert.Equal(SwitchOutcome.AdapterNotFound, result.Outcome);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task SkipsTheCommandWhenTheAdapterIsAlreadyInTheRequestedState()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var runner = new FakeProcessRunner(catalog);
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.AlreadyInDesiredState, result.Outcome);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task ReportsCommandFailedOnANonZeroExitCode()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Result = new ProcessResult(1, "The requested operation requires elevation.", string.Empty, TimedOut: false),
+            AppliesStateChange = false,
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("elevation", result.Detail, System.StringComparison.Ordinal);
+        Assert.True(adapter.Enabled);
+    }
+
+    [Fact]
+    public async Task ReportsTimeoutInsteadOfAFailedCommand()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Result = new ProcessResult(-1, string.Empty, string.Empty, TimedOut: true),
+            AppliesStateChange = false,
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.TimedOut, result.Outcome);
+    }
+
+    [Fact]
+    public async Task FallsBackToTheInterfaceIdWhenThePnpIdChanged()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var target = new SwitchTarget(adapter.InterfaceId, "Ethernet", @"PCI\VEN_FFFF&DEV_FFFF");
+        var runner = new FakeProcessRunner(catalog);
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(target, enabled: false);
+
+        Assert.True(result.Succeeded);
+        Assert.False(adapter.Enabled);
+    }
+
+    private static NetshAdapterSwitcher CreateSwitcher(
+        IProcessRunner runner,
+        IAdapterCatalog catalog,
+        RecordingLog log) => new(runner, catalog, log);
+}

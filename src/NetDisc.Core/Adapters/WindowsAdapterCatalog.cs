@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.Threading;
@@ -13,13 +12,14 @@ namespace NetDisc.Core.Adapters;
 /// Enumerates adapters by merging the operating system view
 /// (<see cref="NetworkInterface"/>) with the device view (WMI
 /// <c>Win32_NetworkAdapter</c>). The merge is needed because only WMI exposes
-/// the PnP device id and the <c>PhysicalAdapter</c> flag, while only
-/// <see cref="NetworkInterface"/> exposes the live interface type.
+/// the PnP device id, the <c>PhysicalAdapter</c> flag and the device enable
+/// state, while only <see cref="NetworkInterface"/> exposes the live interface
+/// type.
 /// </summary>
 public sealed class WindowsAdapterCatalog : IAdapterCatalog
 {
     private const string AdapterQuery =
-        "SELECT GUID, NetConnectionID, Name, PNPDeviceID, PhysicalAdapter FROM Win32_NetworkAdapter " +
+        "SELECT GUID, NetConnectionID, Name, PNPDeviceID, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter " +
         "WHERE NetConnectionID IS NOT NULL";
 
     /// <inheritdoc />
@@ -29,15 +29,23 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         return ValueTask.FromResult(Enumerate());
     }
 
-    internal static IReadOnlyList<AdapterSnapshot> Enumerate()
+    internal static IReadOnlyList<AdapterSnapshot> Enumerate() => Merge(ReadInterfaces(), ReadDevices());
+
+    /// <summary>
+    /// Combines the two views into one classified list. Split from the WMI and
+    /// network-stack reads so that the merge, which decides whether a device is
+    /// enabled, can be tested without either.
+    /// </summary>
+    internal static IReadOnlyList<AdapterSnapshot> Merge(
+        IReadOnlyList<InterfaceRow> interfaces,
+        IReadOnlyDictionary<string, DeviceRow> devices)
     {
-        var devices = ReadDevices();
-        var snapshots = new List<AdapterSnapshot>();
+        var snapshots = new List<AdapterSnapshot>(interfaces.Count + devices.Count);
         var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        foreach (var nic in interfaces)
         {
-            var key = NormalizeGuid(nic.Id);
+            var key = NormalizeGuid(nic.InterfaceId);
             if (key.Length == 0)
             {
                 continue;
@@ -47,19 +55,20 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
             matched.Add(key);
 
             var facts = new AdapterFacts(
-                nic.Id,
-                string.IsNullOrWhiteSpace(device?.ConnectionName) ? nic.Name : device!.ConnectionName,
+                nic.InterfaceId,
+                string.IsNullOrWhiteSpace(device?.ConnectionName) ? nic.ConnectionName : device!.ConnectionName,
                 string.IsNullOrWhiteSpace(device?.Description) ? nic.Description : device!.Description,
-                nic.NetworkInterfaceType,
+                nic.Type,
                 device?.PnpDeviceId,
                 device?.PhysicalAdapter,
-                nic.GetPhysicalAddress().GetAddressBytes().Length > 0);
+                nic.HasMacAddress);
 
-            snapshots.Add(new AdapterSnapshot(facts, IsEnabled: true, AdapterClassifier.Classify(facts)));
+            snapshots.Add(new AdapterSnapshot(facts, IsEnabledByDevice(device?.NetEnabled), AdapterClassifier.Classify(facts)));
         }
 
         // Adapters that exist as devices but are not reported by the network
-        // stack are disabled. They are listed so that recovery can see them.
+        // stack are listed too. A disabled device is exactly the one recovery
+        // has to find, so it must not disappear from the snapshot.
         foreach (var (key, device) in devices)
         {
             if (matched.Contains(key))
@@ -76,10 +85,40 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                 device.PhysicalAdapter,
                 HasMacAddress: false);
 
-            snapshots.Add(new AdapterSnapshot(facts, IsEnabled: false, AdapterClassifier.Classify(facts)));
+            snapshots.Add(new AdapterSnapshot(facts, IsEnabledByDevice(device.NetEnabled), AdapterClassifier.Classify(facts)));
         }
 
         return snapshots;
+    }
+
+    /// <summary>
+    /// Whether the device is enabled, as reported by WMI rather than inferred
+    /// from the presence of a network interface.
+    /// </summary>
+    /// <remarks>
+    /// Presence is not evidence of enablement. Windows keeps returning an
+    /// interface for a device it has just disabled, with the media state down,
+    /// and that is exactly the state a switch has to observe. A device the WMI
+    /// view does not know falls back to enabled, which matches the behaviour of
+    /// a machine where WMI is unavailable.
+    /// </remarks>
+    private static bool IsEnabledByDevice(bool? netEnabled) => netEnabled ?? true;
+
+    private static List<InterfaceRow> ReadInterfaces()
+    {
+        var rows = new List<InterfaceRow>();
+
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            rows.Add(new InterfaceRow(
+                nic.Id,
+                nic.Name,
+                nic.Description,
+                nic.NetworkInterfaceType,
+                nic.GetPhysicalAddress().GetAddressBytes().Length > 0));
+        }
+
+        return rows;
     }
 
     private static Dictionary<string, DeviceRow> ReadDevices()
@@ -110,7 +149,8 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                         item["NetConnectionID"] as string ?? string.Empty,
                         item["Name"] as string ?? string.Empty,
                         item["PNPDeviceID"] as string,
-                        item["PhysicalAdapter"] as bool?);
+                        item["PhysicalAdapter"] as bool?,
+                        item["NetEnabled"] as bool?);
                 }
             }
         }
@@ -139,9 +179,19 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         return value.Trim().Trim('{', '}').ToUpperInvariant();
     }
 
-    private sealed record DeviceRow(
+    /// <summary>One interface as the operating system network stack reports it.</summary>
+    internal sealed record InterfaceRow(
+        string InterfaceId,
+        string ConnectionName,
+        string Description,
+        NetworkInterfaceType Type,
+        bool HasMacAddress);
+
+    /// <summary>One adapter as the WMI device view reports it.</summary>
+    internal sealed record DeviceRow(
         string ConnectionName,
         string Description,
         string? PnpDeviceId,
-        bool? PhysicalAdapter);
+        bool? PhysicalAdapter,
+        bool? NetEnabled);
 }

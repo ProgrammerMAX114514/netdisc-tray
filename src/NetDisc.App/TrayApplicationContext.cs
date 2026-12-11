@@ -1,50 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
 using NetDisc.Core.Logging;
+using NetDisc.Core.Switching;
 
 namespace NetDisc.App;
 
 /// <summary>
-/// Owns the notification area icon and its context menu. Switching arrives in a
-/// later change; this build exposes diagnostics only.
+/// Owns the notification area icon and its context menu. The menu exposes one
+/// switch command; the coordinator decides from the journal and the current
+/// adapter state whether that command disconnects or reconnects.
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly IAppLog _log;
+    private readonly IAdapterCatalog _catalog;
+    private readonly ToggleCoordinator _coordinator;
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
-    private readonly Icon _idleIcon;
-    private readonly IAdapterCatalog _catalog;
+    private readonly ToolStripMenuItem _toggleItem;
+    private readonly Dictionary<TrayIconState, Icon> _icons = new();
 
     private SynchronizationContext? _uiContext;
+    private bool _switching;
 
-    public TrayApplicationContext(IAppLog log, IAdapterCatalog catalog)
+    public TrayApplicationContext(IAppLog log, IAdapterCatalog catalog, ToggleCoordinator coordinator)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
 
+        // All four glyphs are created once and kept for the lifetime of the
+        // context. Replacing NotifyIcon.Icon with an icon that was just disposed
+        // leaves the notification area holding a dead handle.
         var size = SystemInformation.SmallIconSize.Width;
-        _idleIcon = TrayIconFactory.Create(TrayIconState.Connected, size);
+
+        foreach (var state in Enum.GetValues<TrayIconState>())
+        {
+            _icons[state] = TrayIconFactory.Create(state, size);
+        }
 
         _statusItem = new ToolStripMenuItem(Strings.StatusStarting) { Enabled = false };
 
+        // Disabled until the first enumeration finishes: a switch request sent
+        // while the status is still unknown would race the startup query and
+        // could act on an adapter list that is about to change.
+        _toggleItem = new ToolStripMenuItem(Strings.MenuDisconnect, null, OnToggle) { Enabled = false };
+
         _menu = new ContextMenuStrip();
         _menu.Items.Add(_statusItem);
+        _menu.Items.Add(_toggleItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Strings.MenuOpenLogFolder, null, OnOpenLogFolder);
         _menu.Items.Add(Strings.MenuExit, null, OnExit);
 
         _icon = new NotifyIcon
         {
-            Icon = _idleIcon,
+            Icon = _icons[TrayIconState.Connected],
             Text = Strings.TooltipStarting,
             ContextMenuStrip = _menu,
             Visible = true,
@@ -64,52 +85,186 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = RefreshStatusAsync();
     }
 
+    /// <summary>
+    /// Re-reads the adapter state and paints the menu from the coordinator's
+    /// state. The enumeration runs on a worker thread; the contact with the
+    /// controls happens on the UI thread through <see cref="PostUi"/>.
+    /// </summary>
     private async Task RefreshStatusAsync()
     {
+        var state = _coordinator.State;
+        var enabledPhysical = 0;
+        var counted = true;
+
         try
         {
             var adapters = await _catalog.EnumerateAsync().ConfigureAwait(false);
-            var physical = 0;
 
             foreach (var adapter in adapters)
             {
-                if (adapter.Classification.Include)
+                if (adapter.Classification.Include && adapter.IsEnabled)
                 {
-                    physical++;
+                    enabledPhysical++;
                 }
             }
 
-            _log.LogInfo("catalog.snapshot", ("adapters", adapters.Count), ("physical", physical));
-            PostStatus(Strings.StatusReady(physical), Strings.TooltipReady(physical));
+            _log.LogInfo(
+                "catalog.snapshot",
+                ("adapters", adapters.Count),
+                ("physical_enabled", enabledPhysical));
         }
         catch (Exception exception)
         {
             _log.LogError("catalog.failed", exception);
-            PostStatus(Strings.StatusQueryFailed, Strings.TooltipQueryFailed);
+            counted = false;
+        }
+
+        PostUi(() => ApplyState(state, counted ? enabledPhysical : null));
+    }
+
+    /// <summary>
+    /// Paints one tray state. A null adapter count means the enumeration failed;
+    /// the state still comes from the coordinator, so the menu does not claim a
+    /// connectivity the journal disagrees with.
+    /// </summary>
+    private void ApplyState(ToggleState state, int? enabledPhysical)
+    {
+        switch (state)
+        {
+            case ToggleState.Disconnected:
+                SetIcon(TrayIconState.Disconnected);
+                _statusItem.Text = Strings.StatusDisconnected;
+                _icon.Text = Strings.TooltipDisconnected;
+                _toggleItem.Text = Strings.MenuReconnect;
+                _toggleItem.Enabled = !_switching;
+                break;
+
+            case ToggleState.Disconnecting:
+            case ToggleState.Reconnecting:
+                SetIcon(TrayIconState.Busy);
+                _statusItem.Text = state == ToggleState.Disconnecting
+                    ? Strings.StatusDisconnecting
+                    : Strings.StatusReconnecting;
+                _icon.Text = Strings.TooltipBusy;
+                _toggleItem.Enabled = false;
+                break;
+
+            case ToggleState.Faulted:
+                SetIcon(TrayIconState.Faulted);
+                _statusItem.Text = Strings.StatusFaulted;
+                _icon.Text = Strings.TooltipFaulted;
+                _toggleItem.Text = Strings.MenuReconnect;
+                _toggleItem.Enabled = !_switching;
+                break;
+
+            default:
+                SetIcon(TrayIconState.Connected);
+                _statusItem.Text = enabledPhysical is null
+                    ? Strings.StatusConnectedUnknown
+                    : Strings.StatusConnected(enabledPhysical.Value);
+                _icon.Text = enabledPhysical is null
+                    ? Strings.TooltipConnectedUnknown
+                    : Strings.TooltipConnected(enabledPhysical.Value);
+                _toggleItem.Text = Strings.MenuDisconnect;
+                _toggleItem.Enabled = !_switching;
+                break;
+        }
+    }
+
+    private void SetIcon(TrayIconState state) => _icon.Icon = _icons[state];
+
+    private async void OnToggle(object? sender, EventArgs e)
+    {
+        // Every part of the handler runs behind this boundary. An exception that
+        // reaches the message loop from an async void handler tears down the
+        // thread that owns the tray icon, and the user would see the icon
+        // disappear with no explanation.
+        try
+        {
+            await RunToggleAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            _log.LogError("tray.toggle_handler_failed", exception);
+        }
+    }
+
+    private async Task RunToggleAsync()
+    {
+        if (_switching)
+        {
+            return;
+        }
+
+        _switching = true;
+
+        try
+        {
+            // The request can take several seconds: netsh runs once per adapter
+            // and each result is verified against the device state. Showing the
+            // busy glyph before the call is what tells the user the click
+            // registered.
+            var disconnecting = _coordinator.State is not (ToggleState.Disconnected or ToggleState.Faulted);
+            SetIcon(TrayIconState.Busy);
+            _statusItem.Text = disconnecting ? Strings.StatusDisconnecting : Strings.StatusReconnecting;
+            _icon.Text = Strings.TooltipBusy;
+            _toggleItem.Enabled = false;
+
+            ToggleResult result;
+
+            try
+            {
+                result = await _coordinator.ToggleAsync().ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                _log.LogError("tray.toggle_exception", exception);
+                result = new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
+            }
+
+            _log.LogInfo("tray.toggle", ("state", result.State.ToString()), ("outcome", result.Outcome.ToString()));
+
+            try
+            {
+                await RefreshStatusAsync().ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                // The switch already happened. Failing to repaint the menu must
+                // not be reported as a failed switch.
+                _log.LogError("tray.refresh_failed", exception);
+            }
+
+            if (!result.Succeeded)
+            {
+                _log.LogWarning("tray.toggle_failed", ("outcome", result.Outcome.ToString()), ("detail", result.Detail));
+                MessageBox.Show(
+                    Strings.ToggleFailedMessage(result.Outcome, result.Detail),
+                    Strings.AppName,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _switching = false;
         }
     }
 
     /// <summary>
-    /// Applies a status change on the UI thread. The enumeration runs on a worker
-    /// thread, so writing the menu item and the tooltip directly would be a
-    /// cross-thread control update that only happens to work while the catalog
-    /// implementation stays synchronous.
+    /// Applies a UI change on the thread that owns the controls. The enumeration
+    /// and the switch both run on worker threads, so writing the menu item and
+    /// the tooltip directly would be a cross-thread control update.
     /// </summary>
-    private void PostStatus(string text, string tooltip)
+    private void PostUi(Action action)
     {
         if (_uiContext is null || ReferenceEquals(SynchronizationContext.Current, _uiContext))
         {
-            ApplyStatus(text, tooltip);
+            action();
             return;
         }
 
-        _uiContext.Post(_ => ApplyStatus(text, tooltip), null);
-    }
-
-    private void ApplyStatus(string text, string tooltip)
-    {
-        _statusItem.Text = text;
-        _icon.Text = tooltip;
+        _uiContext.Post(_ => action(), null);
     }
 
     private void OnOpenLogFolder(object? sender, EventArgs e)
@@ -148,7 +303,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _icon.Visible = false;
             _icon.Dispose();
             _menu.Dispose();
-            _idleIcon.Dispose();
+
+            foreach (var icon in _icons.Values)
+            {
+                icon.Dispose();
+            }
+
+            _icons.Clear();
         }
 
         base.Dispose(disposing);

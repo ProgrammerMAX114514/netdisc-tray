@@ -4,14 +4,16 @@
 
 ```
 NetDisc.App（WinForms，requireAdministrator）
-    托盘图标、菜单、单实例守卫、计划任务注册
+    托盘图标、菜单、单实例守卫、启动对账、切换命令
         |
         v
 NetDisc.Core（不引用 WinForms）
-    Adapters    AdapterFacts、AdapterClassifier、WindowsAdapterCatalog
-    Switching   NetshCommand、ProcessRunner、NetshAdapterSwitcher（下一个变更）
-    State       ToggleCoordinator、ModeState（下一个变更）
-    Journal     StateDocument、StateJournal（下一个变更）
+    Adapters    AdapterFacts、AdapterClassification、AdapterClassifier、
+                AdapterSnapshot、WindowsAdapterCatalog
+    Processes   ProcessRunner
+    State       StateDocument、StateJournal
+    Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
+                ToggleState、ToggleCoordinator
     Logging     IAppLog、FileAppLog
     Diagnostics SelfTestRunner
 ```
@@ -43,47 +45,92 @@ NetDisc.Core（不引用 WinForms）
 不确定时一律排除：误禁虚拟网卡会破坏 VPN 或容器网络，而漏判一块物理网卡可以
 通过只读诊断发现，并在后续变更中修正。
 
-## 切换流程（待实现）
+### 启用状态来自哪里
 
-1. 枚举网卡，取分类为物理的集合，并记录当前启用状态。
-2. 在触碰任何网卡之前写入状态日志并落盘。
-3. 逐卡处理：断开时以太网在前、Wi-Fi 在后；恢复时 Wi-Fi 在前、以太网在后。
-4. 执行 `netsh interface set interface name=<名称> admin=disabled|enabled`，
-   使用参数数组而非拼接命令行；等待时带超时，随后以实际状态复核，不只信退出码。
-5. 任一步失败则回滚已改动的网卡；回滚也失败则进入 `Faulted`，保留日志待下次
-   启动处理。
+`WindowsAdapterCatalog` 合并两份视图：`NetworkInterface` 提供接口类型与硬件地址，
+WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `NetEnabled`。
 
-失败分类：`AccessDenied`、`AdapterMissing`、`DriverRejected`、`Timeout`、
-`VerificationFailed`。不解析 netsh 的本地化输出，只看退出码与观测到的状态。
+启用标记取自 `NetEnabled`，绝不取自"网络栈里有没有这个接口"。设备刚被禁用时，
+Windows 仍会返回它的接口对象、媒体状态为断开；若以是否存在作为启用证据，就会把
+已禁用的网卡报成启用，而靠回读状态确认结果的切换永远观察不到自己刚做的改动。
+WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级行为一致。
 
-## 状态日志（待实现）
+完全从网络栈消失的设备仍会依据 WMI 记录列出，`IsEnabled` 取自 `NetEnabled`。正是
+这一行记录，让恢复路径能找到被本工具自己禁用的网卡。
+
+## 切换流程
+
+1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。
+2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线。
+3. 逐卡处理：先按 PnP 设备 ID 重新解析（失败则退到接口 ID），再以参数数组执行
+   `netsh interface set interface name=<名称> admin=disabled|enabled`。命令超时 20 秒，
+   随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。
+4. 连接名为空、含控制字符或含引号的，在任何进程启动之前直接拒绝。
+5. 任一步失败则回滚已改动的网卡，且回滚不受调用方取消影响；回滚命令的成功不被
+   单独采信——所有目标都会被回读，只有确认全部处于启用状态才清除状态日志。已经
+   不在机器上的目标视为已恢复，因为下次启动也无法启用它。回滚也失败则进入
+   `Faulted`，保留日志待下次启动处理。
+
+结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、
+`StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 的本地化输出，只看
+退出码与观测到的状态。
+
+## 恢复
+
+恢复读取状态日志，启用其中 `was_enabled = true` 的网卡。它不会重新分类，也不会启用
+日志里没有提到的网卡。
+
+状态日志不存在时返回 `JournalMissing`，什么都不动。日志一旦丢失，本工具做的禁用与
+用户自己做的禁用就无法区分，把两者一起启用会撤销用户的刻意操作。对话框会说明这一点
+并指向 Windows 设置；计划中的 `--force-enable-all` 才是"显式启用全部"该待的地方。
+
+## 托盘菜单
+
+只有一条命令，文案由协调器状态决定：
+
+| 协调器状态 | 图标 | 菜单项 | 状态行 |
+| --- | --- | --- | --- |
+| `Connected` | 绿色圆底、白色对勾 | `Disconnect` | `Status: connected (N adapters)` |
+| `Disconnecting` | 琥珀色圆底、三个点 | 禁用 | `Status: disconnecting` |
+| `Disconnected` | 红色圆底、白斜线 | `Reconnect` | `Status: disconnected` |
+| `Reconnecting` | 琥珀色圆底、三个点 | 禁用 | `Status: reconnecting` |
+| `Faulted` | 灰色圆底、感叹号 | `Reconnect` | `Status: faulted, see the log` |
+
+图标与状态取自协调器，网卡数量来自另一次枚举。枚举失败时状态行去掉数量但保留状态，
+因此菜单不会宣称一个状态日志并不承认的连接状态。切换失败会弹对话框，描述的是机器
+当前处于什么状态，而不是内部的 outcome 名称。
+
+菜单项在首次枚举完成前禁用，切换进行中也禁用：在网卡清单尚未确定时发出的请求，
+会和它即将作废的那次查询打起来。
+
+## 状态日志
 
 位置：`%LOCALAPPDATA%\NetDiscTray\state.json`。
 
 ```json
 {
-  "schema_version": 1,
-  "mode": "Disconnected",
-  "phase": "Completed",
+  "version": 1,
+  "mode": "disconnected",
   "updated_utc": "2026-12-05T11:22:33.123Z",
-  "adapters": [
+  "entries": [
     {
       "pnp_device_id": "PCI\\VEN_8086&DEV_15B8",
+      "interface_id": "{1B2C3D4E-0000-0000-0000-000000000000}",
       "connection_name": "Ethernet",
-      "was_enabled": true,
-      "disabled_by_us": true,
-      "verified": true
+      "was_enabled": true
     }
   ]
 }
 ```
 
-不存 MAC、SSID、IP 与用户名。写入是原子的：同目录临时文件、`FileOptions.WriteThrough`
-刷盘、再重命名覆盖目标。
+不存 MAC、SSID、IP、主机名与用户名。写入是原子的：同目录 `.tmp` 文件先写、
+`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。无法解析、或 `version` 不是当前值的
+文件会被改名为 `state.json.corrupt-<时间戳>`，以免每次启动都被同一份文件阻断。
 
 恢复策略为 fail-open。设备禁用状态会被操作系统跨重启保留，因此一个没有运行的
-工具不能把机器留在离线状态：启动时把日志中「由我们禁用」的网卡全部启用，并删除
-日志文件。取舍很明确——主动断网不会跨越崩溃或重启。
+工具不能把机器留在离线状态：启动时把日志中 `was_enabled` 为 true 的网卡重新启用，
+并删除日志。没有日志时不动任何网卡，这样用户在本工具之外主动禁用的网卡不会被
+误启用。取舍很明确——断网不会跨越重启。
 
 ## 路径
 
@@ -97,8 +144,13 @@ NetDisc.Core（不引用 WinForms）
 
 ## 线程模型
 
-UI 线程独占托盘图标。切换逻辑在单一闸门之后执行，双击、菜单命令与定时器不会
-并发；被拒绝的请求立即返回 `Busy`，不排队。状态由日志与观测结果推导，不盲目缓存。
+UI 线程独占托盘图标与菜单。切换逻辑在协调器内部的单一闸门之后执行，两次菜单命令、
+或菜单命令与启动对账，都不会并发；被拒绝的请求立即返回 `Busy`，不排队。切换进行中
+菜单项禁用，忙碌图标在调用之前就画上去——即使 `netsh` 要跑几秒，点击也必须看起来
+已经被接收。状态由日志与观测结果推导，不盲目缓存。
+
+枚举与切换跑在工作线程上；结果通过首次空闲回调捕获的 WinForms 同步上下文回到控件，
+工作线程不直接写控件。
 
 ## 文本策略
 

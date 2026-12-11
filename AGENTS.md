@@ -11,14 +11,13 @@ A Windows tray tool that disconnects a machine by disabling its physical network
 adapters, and reconnects by enabling them. .NET 10, WinForms `NotifyIcon`, no
 installer.
 
-**Current state matters more than the design.** `main` enumerates adapters,
-classifies them, writes a log and shows a tray icon. It does **not** change
-network state: there is no `netsh` call, no state journal and no rollback in the
-tree. A switching engine exists as a local, unpushed branch that is blocked on
-virtual machine verification; nothing on it is available in this repository, so
-an agent cannot read it, cite it or build on it. Never describe planned behaviour
-in the present tense, in code comments, README, `SECURITY.md` or a pull request
-body.
+**Current state matters more than the design.** The tree enumerates adapters,
+classifies them, writes a log, shows a tray icon with one switch command, and
+contains the switching engine: journal, `netsh`, rollback and startup
+reconciliation. The menu command and startup reconciliation call the same
+coordinator. A double click is not wired up, and start at logon is not
+implemented. Never describe planned behaviour in the present tense, in code
+comments, README, `SECURITY.md` or a pull request body.
 
 ## Non-negotiable design rules
 
@@ -31,31 +30,33 @@ makes a test pass.
    diagnostics. Do not add an "include virtual adapters" switch, a confidence
    override or a user-supplied filter to work around a classification gap. Fix
    the marker list and add a test instead.
-2. **Never disable an adapter outside a virtual machine.** The development
-   machine is not a test target. Real switching needs a snapshot you can revert,
-   a second control channel that does not use the NIC under test, and evidence
-   written to disk before the network drops. Do not run it because the code
-   "looks correct".
+2. **The agent never runs a switch.** The development machine is not a test
+   target: a successful disconnect ends the session that would report the result.
+   Real switching is verified by the owner on hardware, following
+   `docs/testing.md`, with a snapshot or restore point and a local console.
+   Agent-side verification stops at the read-only selftest. Do not run the tray
+   executable, and do not call `DisconnectAsync`, because the code "looks
+   correct".
 3. **Localized console output is not a contract.** `netsh` writes differently
-   depending on the system language, so the planned switching change must use the
-   exit code and a re-read of the adapter state, and must never parse stdout. No
-   code in the tree calls `netsh` today.
-4. **Order of operations, once the engine lands.** In the planned switching
-   change the state journal is written and flushed before the first adapter is
-   touched, and a failed write stops the operation. Do not reorder that to save a
-   round trip. Nothing in the current tree writes a journal.
+   depending on the system language, so the switcher uses the exit code and a
+   re-read of the adapter state and never parses stdout. The output is captured
+   for the log only.
+4. **Order of operations.** The state journal is written and flushed before the
+   first adapter is touched, and a failed write stops the operation. Do not
+   reorder that to save a round trip.
 5. **Failure polarity is inverted in two places, and must stay inverted.**
-   `FileAppLog` never throws today, because logging must not take the process
-   down. The journal write must throw, because a switch must not proceed without
-   a record of what to undo; keep that split when the engine lands.
+   `FileAppLog` never throws, because logging must not take the process down.
+   `StateJournal.Write` throws, because a switch must not proceed without a record
+   of what to undo. Keep that split.
 6. **No device identifiers on disk.** Nothing read by a human or written to disk
-   may carry a MAC address, SSID, IP address, host name or user name. Today the
-   log records timestamps, event names and classification reasons. The planned
-   journal adds the connection name and PnP device id, and stops there.
-7. **One process start site, no shell string building.** Arguments go through
-   `ArgumentList`. Do not add a second place that launches an executable, and do
-   not concatenate a command line. Today there is exactly one site,
-   `TrayApplicationContext.TryStartShell`, which opens the log directory.
+   may carry a MAC address, SSID, IP address, host name or user name. The log
+   records timestamps, event names and fields such as the adapter count. The
+   journal records the connection name, the interface id and the PnP device id,
+   and stops there.
+7. **Processes are started in exactly two places, always with an argument list.**
+   `TrayApplicationContext.TryStartShell` opens the log directory through the
+   shell, and `ProcessRunner` runs `netsh.exe`. Do not add a third site and never
+   concatenate a command line.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
    files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
    newline, no trailing whitespace and LF line endings, so a "just add a Chinese
@@ -69,10 +70,9 @@ makes a test pass.
   Analysis level is `latest-recommended`. Fix the finding, or suppress it at the
   narrowest scope with a written reason. Never lower the level to get a change
   through.
-- `NetDisc.Core` must not reference WinForms. Today it holds adapter
-  classification, diagnostics and logging, and is unit tested without a UI. The
-  journal, process execution and switching belong to the planned engine change and
-  are not in `main`; do not describe them as part of Core today.
+- `NetDisc.Core` must not reference WinForms. It holds adapter classification,
+  process execution, the journal, switching, logging and diagnostics, and is unit
+  tested without a UI.
 
 ## Before opening a pull request
 
@@ -138,12 +138,14 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Adapters/AdapterClassifier.cs` | Ordered decision table, exclusion first; ten rows in `docs/architecture.md` |
 | `src/NetDisc.Core/Adapters/WindowsAdapterCatalog.cs` | `NetworkInterface` plus WMI, merged |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
-| `src/NetDisc.Core/State/` | `StateJournal`, atomic write (local unpushed branch, absent here) |
-| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (local unpushed branch, absent here) |
-| `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, status text |
+| `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
+| `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |
+| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher`, rollback |
+| `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
-| `docs/architecture.md` | Layers, classification order, planned switching |
+| `docs/architecture.md` | Layers, classification order, switching, tray states |
+| `docs/testing.md` | Hardware cases, expected tray state and log line per case |
 
 Documentation written for people keeps a Chinese counterpart: the same name plus
 `.zh-CN.md`, both changed in one commit or neither. This file is the exception.

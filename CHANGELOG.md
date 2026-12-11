@@ -21,8 +21,26 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 - Tray host: notification icon drawn at runtime in four states, single instance
   guard, `requireAdministrator` manifest with per-monitor DPI awareness, and
   unhandled exception boundaries.
+- Switching engine: write-ahead state journal with an atomic write and a
+  quarantine for unreadable files, a `netsh` wrapper that passes an argument
+  list, times out and verifies the device state, and a coordinator that rolls
+  back adapters already changed when a later one fails.
+- Startup reconciliation of a journal left by an interrupted run, before the
+  tray icon appears.
+- One tray menu command that disconnects while connected and reconnects
+  otherwise, with busy, disconnected and faulted states, and a dialog that
+  describes what happened when a switch fails.
+- Hardware test plan in `docs/testing.md` and `docs/testing.zh-CN.md`.
 
 ### Changed
+
+- Reconnect no longer enables every disabled physical adapter when the state
+  journal is missing. It reports `JournalMissing` and touches nothing, because
+  after the journal is gone a disable this tool made and a disable the user made
+  are indistinguishable. The previous behaviour contradicted the guarantee
+  stated in `SECURITY.md`.
+- The status line reads `Status: connected (no adapters)` instead of
+  `(0 adapters)` when no physical adapter is enabled.
 
 - CI now runs the real build, unit tests, formatting check, text hygiene gate
   and a single-file publish, replacing the previous failing skeleton.
@@ -32,7 +50,20 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   which fixes path splitting and CRLF whitespace detection and exempts Chinese
   documentation (`.zh` file names) from the ASCII rule only.
 
+### Fixed
+
+- A disabled adapter was reported as enabled as long as the network stack kept
+  returning its interface, so a switch could not observe its own result and
+  failed with `StateNotObserved` on a device it had just disabled. The enabled
+  flag now comes from WMI `NetEnabled`, not from the presence of an interface.
+- A failed switch cleared the journal when the rollback list happened to be
+  empty, which claimed the machine had been restored while the first adapter
+  could still be offline. The outcome is now verified by reading the adapters
+  back, and the journal is kept unless every target is confirmed enabled.
+- An adapter that disappeared before the rollback is no longer treated as a
+  failed restore, so an unplugged USB adapter cannot pin the state at `Faulted`.
+
 ## [0.1.0]
 
 Not released yet. The first tag will carry the features listed under
-`Unreleased`, once switching is implemented and verified on a virtual machine.
+`Unreleased`, once switching is verified on hardware.

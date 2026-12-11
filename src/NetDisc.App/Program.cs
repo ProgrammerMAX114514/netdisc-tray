@@ -5,6 +5,9 @@ using System.Windows.Forms;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
 using NetDisc.Core.Logging;
+using NetDisc.Core.Processes;
+using NetDisc.Core.State;
+using NetDisc.Core.Switching;
 
 namespace NetDisc.App;
 
@@ -58,7 +61,34 @@ internal static class Program
 
             log.LogInfo("app.start", ("version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"));
 
-            using var context = new TrayApplicationContext(log, new WindowsAdapterCatalog());
+            var catalog = new WindowsAdapterCatalog();
+            var journal = new StateJournal(AppPaths.StateFile, log);
+            var switcher = new NetshAdapterSwitcher(new ProcessRunner(), catalog, log);
+
+            // Reconciliation runs before the icon appears. A journal left behind
+            // by an earlier run describes an operation this tool started and did
+            // not finish, and the tray must not claim a state the adapters are
+            // not in. Blocking here is safe: no Windows Forms synchronization
+            // context exists until Application.Run, and the engine awaits with
+            // ConfigureAwait(false) throughout. Nothing is touched when no
+            // journal exists.
+            //
+            // The coordinator outlives reconciliation: the tray menu calls the
+            // same instance, so a click and a startup recovery can never run at
+            // the same time.
+            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+            var recovery = coordinator.RecoverOnStartupAsync().GetAwaiter().GetResult();
+
+            if (recovery.Outcome != ToggleOutcome.NothingToDo)
+            {
+                log.LogInfo(
+                    "app.recovery",
+                    ("outcome", recovery.Outcome.ToString()),
+                    ("detail", recovery.Detail));
+            }
+
+            using var context = new TrayApplicationContext(log, catalog, coordinator);
             Application.Run(context);
 
             log.LogInfo("app.stopped");

@@ -4,15 +4,18 @@
 
 ```
 NetDisc.App (WinForms, requireAdministrator)
-    tray icon, menu, single instance guard, scheduled task registration
+    tray icon, menu, single instance guard, startup reconciliation,
+    switch command
         |
         v
 NetDisc.Core (no WinForms)
-    Adapters   AdapterFacts, AdapterClassifier, WindowsAdapterCatalog
-    Switching  NetshCommand, ProcessRunner, NetshAdapterSwitcher   (next change)
-    State      ToggleCoordinator, ModeState                        (next change)
-    Journal    StateDocument, StateJournal                         (next change)
-    Logging    IAppLog, FileAppLog
+    Adapters    AdapterFacts, AdapterClassification, AdapterClassifier,
+                AdapterSnapshot, WindowsAdapterCatalog
+    Processes   ProcessRunner
+    State       StateDocument, StateJournal
+    Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
+                ToggleState, ToggleCoordinator
+    Logging     IAppLog, FileAppLog
     Diagnostics SelfTestRunner
 ```
 
@@ -46,54 +49,116 @@ Ambiguity is resolved towards exclusion. Disabling a virtual adapter breaks VPN
 or container networking, whereas a missed physical adapter is visible through
 the read-only diagnostics and can be corrected in a follow-up change.
 
-## Switching (planned)
+### Where the enabled state comes from
 
-1. Enumerate adapters, keep the classified physical set, snapshotted with the
-   current enabled state.
-2. Write the state journal and flush it to disk before touching any adapter.
-3. For each adapter, in order: Ethernet before Wi-Fi when disconnecting, Wi-Fi
-   before Ethernet when reconnecting.
-4. Run `netsh interface set interface name=<name> admin=disabled|enabled` with
-   an argument list rather than a command string, wait with a timeout, then
-   verify the resulting state instead of trusting the exit code alone.
-5. Roll back the adapters already changed if any step fails; a failed rollback
-   leaves the tool in `Faulted` and the journal is kept for the next start.
+`WindowsAdapterCatalog` merges two views: `NetworkInterface` for the interface
+type and the hardware address, WMI `Win32_NetworkAdapter` for the PnP device id,
+the `PhysicalAdapter` flag and `NetEnabled`.
 
-Failure classes: `AccessDenied`, `AdapterMissing`, `DriverRejected`, `Timeout`,
-`VerificationFailed`. Localized `netsh` output is never parsed; only exit codes
-and the observed adapter state are used.
+The enabled flag is `NetEnabled`, never the presence of a network interface.
+Windows keeps returning an interface for a device it has just disabled, with the
+media state down, so presence would report a disabled adapter as enabled - and a
+switch that reads its own result back would never observe the change it just
+made. A device with no WMI row falls back to enabled, which is the behaviour of a
+machine where WMI is unavailable.
 
-## State journal (planned)
+A device that drops out of the network stack entirely is still listed, from its
+WMI row, with `IsEnabled` from `NetEnabled`. That row is how recovery finds an
+adapter the tool disabled itself.
+
+## Switching
+
+1. Enumerate adapters and keep the classified physical ones that are currently
+   enabled, in enumeration order.
+2. Write the state journal and flush it to disk before touching any adapter. A
+   journal that cannot be written stops the operation while the machine is still
+   online.
+3. For each adapter: resolve it again by PnP device id, falling back to the
+   interface id, then run `netsh interface set interface name=<name>
+   admin=disabled|enabled` with an argument list rather than a command string.
+   The command has a 20 second timeout; the resulting state is then re-read for up
+   to 10 seconds instead of trusting the exit code alone.
+4. A connection name that is empty, contains a control character or contains a
+   quote is refused before any process starts.
+5. If a step fails, the adapters already changed are enabled again without the
+   caller's cancellation token. The enable result is not trusted on its own:
+   every target is read back, and the journal is kept unless all of them are
+   confirmed enabled. A target that is no longer present counts as restored,
+   because the next start could never enable it.
+   A rollback that also fails leaves the tool in `Faulted` and keeps the journal
+   for the next start.
+
+Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
+`StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never
+parsed; only exit codes and the observed adapter state are used.
+
+## Reconnecting
+
+Reconnect reads the journal and enables the adapters recorded with
+`was_enabled = true`. It does not re-classify the machine and does not enable an
+adapter the journal does not mention.
+
+A missing journal is reported as `JournalMissing` and nothing is touched. Once
+the journal is gone, a disable this tool performed and a disable the user
+performed are indistinguishable, and enabling both would undo a deliberate
+action. The dialog says so and points at Windows settings; the planned
+`--force-enable-all` escape hatch is where an explicit "enable everything" would
+belong.
+
+## Tray menu
+
+One command, labelled from the coordinator's state:
+
+| Coordinator state | Icon | Menu item | Status line |
+| --- | --- | --- | --- |
+| `Connected` | green circle, white tick | `Disconnect` | `Status: connected (N adapters)` |
+| `Disconnecting` | amber circle, three dots | disabled | `Status: disconnecting` |
+| `Disconnected` | red circle, white slash | `Reconnect` | `Status: disconnected` |
+| `Reconnecting` | amber circle, three dots | disabled | `Status: reconnecting` |
+| `Faulted` | grey circle, exclamation | `Reconnect` | `Status: faulted, see the log` |
+
+The icon and the state come from the coordinator; the adapter count comes from a
+separate enumeration. When that enumeration fails the status line drops the count
+but keeps the state, so the menu never claims a connectivity the journal
+disagrees with. A failed switch opens a dialog that describes the resulting
+state, not the internal outcome name.
+
+The menu item is disabled until the first enumeration finishes, and again while a
+switch runs: a request sent before the adapter list is known would race the query
+it is about to invalidate.
+
+## State journal
 
 Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
 
 ```json
 {
-  "schema_version": 1,
-  "mode": "Disconnected",
-  "phase": "Completed",
+  "version": 1,
+  "mode": "disconnected",
   "updated_utc": "2026-12-05T11:22:33.123Z",
-  "adapters": [
+  "entries": [
     {
       "pnp_device_id": "PCI\\VEN_8086&DEV_15B8",
+      "interface_id": "{1B2C3D4E-0000-0000-0000-000000000000}",
       "connection_name": "Ethernet",
-      "was_enabled": true,
-      "disabled_by_us": true,
-      "verified": true
+      "was_enabled": true
     }
   ]
 }
 ```
 
-No MAC address, SSID, IP address or user name is stored. Writing is atomic: a
-temporary file in the same directory, flushed with `FileOptions.WriteThrough`,
-then renamed over the target.
+No MAC address, SSID, IP address, host name or user name is stored. Writing is
+atomic: a `.tmp` sibling is written, flushed to disk with `Flush(flushToDisk)`,
+then renamed over the target. A file that cannot be parsed, or that carries
+another `version`, is renamed to `state.json.corrupt-<timestamp>` so the next
+start is not blocked by it again.
 
 Recovery is fail-open. Disabling a device is persisted by the operating system
-across reboots, so a tool that is not running must not leave the machine
-offline: on start, every adapter recorded as disabled by the tool is enabled
-again and the journal is removed. The trade-off is explicit - a deliberate
-disconnection does not survive a crash or a reboot.
+across reboots, so a tool that is not running must not leave the machine offline:
+on start, every adapter recorded with `was_enabled` true is enabled again and the
+journal is removed. A missing journal means nothing is touched, which is what
+keeps a deliberate disable made outside this tool intact. The trade-off is
+explicit - a disconnection does not survive a restart.
 
 ## Paths
 
@@ -108,10 +173,17 @@ privileges must not point at a user-writable directory.
 
 ## Threading
 
-The UI thread owns the notification icon. Switching runs behind a single gate
-so that a double click, a menu command and a timer tick cannot overlap; a
-rejected attempt returns `Busy` immediately instead of queuing. State is
-derived from the journal and the observed adapter state, never cached blindly.
+The UI thread owns the notification icon and the menu. Switching runs behind a
+single gate inside the coordinator, so two menu commands, or a menu command and
+startup reconciliation, cannot overlap; a rejected attempt returns `Busy`
+immediately instead of queuing. The menu item is disabled while a switch runs,
+and the busy glyph is applied before the call, because the click has to look
+registered even when `netsh` takes several seconds. State is derived from the
+journal and the observed adapter state, never cached blindly.
+
+Enumeration and switching run on worker threads. Results reach the controls
+through the Windows Forms synchronization context captured on the first idle
+callback, so no control is written from a worker.
 
 ## Text policy
 

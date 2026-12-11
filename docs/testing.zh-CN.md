@@ -1,0 +1,256 @@
+# 真机测试
+
+单元测试覆盖了分类、状态日志、进程执行与协调器，但用的是替身。它们证明不了两件事：`netsh` 能否在这台机器上真正禁用它的物理网卡，以及 Windows 重启之后这些网卡是否仍然保持禁用。这两问只能在有真实网卡的机器上回答。
+
+请在一台可以还原的机器上执行：带快照的虚拟机，或者带还原点并且有本地控制台的物理机。测试者一旦失去网络，远程会话也会一起失去。
+
+## 一次切换到底改了什么
+
+断网会对每一块入选的网卡执行一次：
+
+```
+netsh interface set interface name="<连接名>" admin=disabled
+```
+
+结果是拿设备状态复核的，不看退出码。状态日志在任何网卡被触碰之前就已落盘。除此之外什么都不改：不动防火墙规则，不动 DNS，不动路由表。
+
+恢复则是启用状态日志里记录的网卡，然后删除该文件。
+
+## 用例顺序
+
+TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线，TC-06 到 TC-09 都依赖它。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+
+## 用例
+
+### TC-01 只分类，不碰任何东西
+
+步骤：
+
+1. 打开一个不提权的终端。
+2. 执行 `dotnet run --project tools/NetDisc.Selftest -c Release -- --plan`。
+3. 在命令前后各执行一次 `Get-NetAdapter | Format-Table Name, Status, AdminStatus`。
+
+预期：
+
+- 退出码 `0`，不弹提权提示，不弹 UAC。
+- 计划里每块入选网卡标 `keep`，每块被排除的标 `skip` 并给出理由。
+- `Get-NetAdapter` 前后输出完全一致。
+- `%LOCALAPPDATA%\NetDiscTray` 下没有新增或改动的文件。
+
+记录：计划里的网卡名称，以及数量是否与机器上物理网卡的数量一致。
+
+### TC-02 不提权也能看状态与日志
+
+步骤：
+
+1. 执行 `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`。
+2. 若在 TC-05 之后仍有构建产物，再执行一次。
+
+预期：退出码 `0`，不弹提示，输出说明状态日志是否存在、内容是什么。日志不存在不算错误。
+
+### TC-03 全新配置下启动
+
+步骤：
+
+1. 若存在 `%LOCALAPPDATA%\NetDiscTray\state.json`，先删除。
+2. 运行发布出的可执行文件，同意提权提示。
+3. 把鼠标悬停在托盘图标上，然后右键。
+
+预期：
+
+- 一秒内出现一个托盘图标：绿色圆底、白色对勾。
+- 提示文字为 `NetDisc: connected, <N> adapters`，N 是已启用的物理网卡数。
+- 菜单从上到下依次是：灰色不可点的状态行 `Status: connected (<N> adapters)`、`Disconnect`、一条分隔线、`Open log folder`、`Exit`。
+- `Disconnect` 处于可用状态。
+- 日志中出现 `app.start`，随后是 `catalog.snapshot`，带 `adapters=` 与 `physical_enabled=`。
+
+### TC-04 单实例
+
+步骤：
+
+1. 托盘已在运行时，再启动一次可执行文件。
+
+预期：弹出提示 `NetDisc Tray is already running.`；第二个进程退出码为 `1`；第一个托盘图标不受影响；日志新增 `app.already_running`。
+
+### TC-05 从菜单断网
+
+这个用例会切断网络。不要通过远程桌面或任何远程会话执行。
+
+步骤：
+
+1. 记下当前 `Get-NetAdapter` 的状态。
+2. 右键托盘图标，选择 `Disconnect`。
+3. 等菜单重新变为可用。
+
+预期：
+
+- 点击后的瞬间：图标变成琥珀色三个点，状态行 `Status: disconnecting`，`Disconnect` 变灰。
+- 几秒之内：图标变成红色圆底加一道白斜线，状态行 `Status: disconnected`，菜单项变成 `Reconnect`。
+- 提示文字为 `NetDisc: disconnected`。
+- Windows 显示无网络；浏览器请求失败。
+- 日志中每块网卡各有一条 `adapter.switched`，随后是 `toggle.disconnected`（带 `adapters=<N>`），再是 `tray.toggle state=Disconnected outcome=Completed`。
+- `%LOCALAPPDATA%\NetDiscTray\state.json` 存在，内容包含 `version=1`、`mode=0`、`updated_utc`，以及每块网卡一条记录，字段为 `pnp_device_id`、`interface_id`、`connection_name`、`was_enabled=true`。
+- 不出现错误对话框。
+
+记录：`adapters=` 的确切数字，以及消失的网卡名称。
+
+这个数字只统计切换开始时处于启用状态的网卡。本来就已禁用的设备不是目标：它不应被再次禁用，也不应出现在状态日志里。
+
+### TC-06 断网期间的网卡状态
+
+步骤：
+
+1. 断网状态下执行 `Get-NetAdapter | Format-Table Name, Status, AdminStatus`。
+
+预期：每块入选网卡都显示 `Disabled` / `Disabled`。回环、隧道和虚拟网卡不受影响，保持 TC-05 之前的状态。`Get-NetAdapter` 是本地查询，断网仍可运行。
+
+记录：逐块网卡的名称与状态，以及是否有任何虚拟网卡发生了变化。
+
+### TC-07 从菜单恢复
+
+步骤：
+
+1. 右键托盘图标，选择 `Reconnect`。
+2. 等菜单重新变为可用。
+3. 打开一个浏览器标签页。
+
+预期：
+
+- 图标先变琥珀色，状态行 `Status: reconnecting`；随后图标回到绿色，状态行变回 `Status: connected (<N> adapters)`。
+- 菜单项回到 `Disconnect`。
+- 日志中每块网卡各有一条 `adapter.switched`，随后是 `toggle.reconnected`（带 `adapters=<N>`）。
+- `state.json` 已被删除。
+- 网络恢复。Wi-Fi 可能需要几秒才会重新关联到已保存的网络；有线网卡启用后立即恢复。
+- 不出现错误对话框。
+
+### TC-08 断网中杀进程，再启动
+
+这是 fail-open 用例：进程在机器离线时死掉，不能把机器留在离线状态。
+
+步骤：
+
+1. 按 TC-05 断网。
+2. 确认 `state.json` 存在，机器离线。
+3. 让进程非正常退出，例如 `taskkill /IM NetDiscTray.exe /F`。
+4. 确认机器仍离线，`state.json` 仍在。
+5. 重新启动可执行文件。
+
+预期：
+
+- 日志出现 `toggle.recovering_on_start`（带 `adapters=<N>`），随后 `toggle.recovered_on_start`，再是 `app.recovery outcome=Completed`。
+- 网卡在托盘图标出现之前就被启用，所以图标不会先显示断网再跳回来。
+- `state.json` 被删除。
+- 不做任何菜单操作，网络即恢复。
+
+### TC-09 断网中重启计算机
+
+Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状态日志能跨过重启。
+
+步骤：
+
+1. 按 TC-05 断网。
+2. 正常重启 Windows。
+3. 登录后启动可执行文件。开机自启尚未实现，这一步是手动的。
+4. 重启后再跑一遍 TC-05 与 TC-07，确认引擎在重启后仍然工作。
+
+预期：与 TC-08 相同。网卡在启动对账时被启用，状态日志被删除，托盘显示已连接。
+
+### TC-10 没有可禁用的网卡
+
+步骤：
+
+1. 在设备管理器里禁用全部物理网卡。
+2. 启动托盘程序，选择 `Disconnect`。
+
+预期：
+
+- 不写状态日志。
+- 状态行停在 `Status: connected (0 adapters)`，不弹错误对话框。
+- 日志中出现 `toggle.nothing_to_disable`。
+- 在设备管理器里重新启用网卡后网络恢复。
+
+### TC-11 损坏的状态日志会被隔离
+
+步骤：
+
+1. 按 TC-05 断网，或者先启动一次程序让目录被创建。
+2. 停止程序。
+3. 往 `%LOCALAPPDATA%\NetDiscTray\state.json` 里写入一段不是 JSON 的纯文本。
+4. 启动程序。
+
+预期：
+
+- 该文件被改名为 `state.json.corrupt-<时间戳>`。
+- 程序正常启动，显示绿色图标，不启用任何网卡。
+- 日志中出现 `state.quarantined`。
+
+### TC-12 日志里没有个人数据
+
+步骤：在 TC-05 与 TC-07 之后，打开 `%LOCALAPPDATA%\NetDiscTray\logs` 下最新的文件。
+
+预期：只有时间戳与事件名，加上每个事件携带的字段：网卡数量、连接名、请求的状态、结果、退出码与细节字符串。分类理由出现在诊断报告里，不在日志里。没有 MAC 地址、SSID、IP 地址、主机名或用户名。
+
+### TC-13 有些失败无法手工制造
+
+下面这些路径由单元测试覆盖，列在这里是为了避免测试者把它们当成未测代码：
+
+- `netsh` 返回非零退出码，或返回后设备状态并未改变（`adapter.command_failed`、`adapter.state_not_observed`）。
+- 连接名里含引号或控制字符（`adapter.rejected`、`toggle.disable_rejected`）。
+- `netsh` 调用挂起超过超时（`adapter.timeout`）。
+- 一块网卡已经禁用之后切换失败，随后回滚（`toggle.rollback_started`、`toggle.rollback_completed` 或 `toggle.rollback_incomplete`）。
+
+不要通过改注册表或驱动状态去刻意制造这些情况。
+
+### TC-14 已禁用的网卡不是目标
+
+步骤：
+
+1. 在设备管理器里禁用一块物理网卡，其余保持启用。
+2. 选择 `Disconnect`。
+3. 检查 `state.json` 与日志。
+4. 选择 `Reconnect`。
+
+预期：
+
+- `adapters=` 等于切换时处于启用状态的网卡数，而不是总数。
+- 状态日志里每块被本次操作禁用的网卡一条记录，那块本来就已禁用的没有记录。
+- 恢复之后，那块本来已禁用的网卡仍然是禁用状态：工具只还原自己改过的东西。
+- 断网后的状态行不把那块本来已禁用的网卡计入数量。
+
+### TC-15 状态日志不存在时，恢复什么也不做
+
+这是 `SECURITY.md` 承诺的依据：工具永远不会启用一块自己没有记录的网卡。
+
+步骤：
+
+1. 按 TC-05 断网。
+2. 从菜单退出程序。
+3. 删除 `%LOCALAPPDATA%\NetDiscTray\state.json`。
+4. 重新启动程序，选择 `Reconnect`。
+
+预期：
+
+- 弹出对话框，说明没有找到上次断网的记录，因此没有改动任何东西。
+- 网卡保持禁用，网络保持断开。
+- 状态行与图标停留在 faulted 状态。
+- 日志出现 `toggle.journal_missing_on_reconnect`，其后没有任何 `adapter.command`。
+- 不创建新的状态日志。
+
+恢复方式：在设备管理器里启用网卡，或用
+`netsh interface set interface name="<连接名>" admin=enabled`。
+
+## 托盘不可用时如何恢复
+
+如果托盘用不了，用提权终端按 `Get-NetAdapter` 显示的连接名逐块启用：
+
+```
+netsh interface set interface name="<连接名>" admin=enabled
+```
+
+设备管理器也可以：右键网卡，选择“启用设备”。启用一块本工具从未碰过的网卡无害；下一次成功启动时状态日志会被清除。
+
+如果失败的切换弹出“至少一块网卡保持了新状态”的对话框，说明状态日志按设计仍留在磁盘上：再次启动程序，启动对账会启用日志里记录的那些网卡。不要为了让对话框消失而删掉 `state.json`。
+
+## 反馈什么
+
+每个用例给出：通过或失败、状态行与菜单项的确切文字、网卡数量、上面点名的那几行日志。每种状态的托盘图标截图比文字描述更有用。若某个用例失败，请保留 `state.json` 与日志文件，它们是工具当时认为自己正在做什么的唯一证据。
