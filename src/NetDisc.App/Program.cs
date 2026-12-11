@@ -72,20 +72,23 @@ internal static class Program
             // context exists until Application.Run, and the engine awaits with
             // ConfigureAwait(false) throughout. Nothing is touched when no
             // journal exists.
-            using (var coordinator = new ToggleCoordinator(catalog, switcher, journal, log))
-            {
-                var recovery = coordinator.RecoverOnStartupAsync().GetAwaiter().GetResult();
+            //
+            // The coordinator outlives reconciliation: the tray menu calls the
+            // same instance, so a click and a startup recovery can never run at
+            // the same time.
+            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
 
-                if (recovery.Outcome != ToggleOutcome.NothingToDo)
-                {
-                    log.LogInfo(
-                        "app.recovery",
-                        ("outcome", recovery.Outcome.ToString()),
-                        ("detail", recovery.Detail));
-                }
+            var recovery = coordinator.RecoverOnStartupAsync().GetAwaiter().GetResult();
+
+            if (recovery.Outcome != ToggleOutcome.NothingToDo)
+            {
+                log.LogInfo(
+                    "app.recovery",
+                    ("outcome", recovery.Outcome.ToString()),
+                    ("detail", recovery.Detail));
             }
 
-            using var context = new TrayApplicationContext(log, catalog);
+            using var context = new TrayApplicationContext(log, catalog, coordinator);
             Application.Run(context);
 
             log.LogInfo("app.stopped");

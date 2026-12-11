@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using NetDisc.Core.Switching;
 
 namespace NetDisc.App;
 
@@ -14,11 +15,33 @@ internal static class Strings
 
     public const string StatusStarting = "Status: starting";
 
-    public const string TooltipStarting = "NetDisc: starting";
-
     public const string StatusQueryFailed = "Status: adapter query failed";
 
+    public const string StatusDisconnecting = "Status: disconnecting";
+
+    public const string StatusReconnecting = "Status: reconnecting";
+
+    public const string StatusDisconnected = "Status: disconnected";
+
+    public const string StatusFaulted = "Status: faulted, see the log";
+
+    public const string StatusConnectedUnknown = "Status: connected";
+
+    public const string TooltipStarting = "NetDisc: starting";
+
     public const string TooltipQueryFailed = "NetDisc: adapter query failed";
+
+    public const string TooltipBusy = "NetDisc: working";
+
+    public const string TooltipDisconnected = "NetDisc: disconnected";
+
+    public const string TooltipFaulted = "NetDisc: faulted, see the log";
+
+    public const string TooltipConnectedUnknown = "NetDisc: connected";
+
+    public const string MenuDisconnect = "Disconnect";
+
+    public const string MenuReconnect = "Reconnect";
 
     public const string MenuOpenLogFolder = "Open log folder";
 
@@ -28,9 +51,32 @@ internal static class Strings
 
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
-    public static string StatusReady(int adapters) =>
-        string.Create(CultureInfo.InvariantCulture, $"Status: ready ({adapters} adapters)");
+    public static string StatusConnected(int adapters) =>
+        string.Create(CultureInfo.InvariantCulture, $"Status: connected ({adapters} adapters)");
 
-    public static string TooltipReady(int adapters) =>
-        string.Create(CultureInfo.InvariantCulture, $"NetDisc: ready, {adapters} adapters");
+    public static string TooltipConnected(int adapters) =>
+        string.Create(CultureInfo.InvariantCulture, $"NetDisc: connected, {adapters} adapters");
+
+    /// <summary>
+    /// Explains a failed switch in terms of what the machine is doing now, not
+    /// in terms of internal outcome names.
+    /// </summary>
+    public static string ToggleFailedMessage(ToggleOutcome outcome, string? detail)
+    {
+        var text = outcome switch
+        {
+            ToggleOutcome.RolledBack =>
+                "The switch did not finish. The adapters that had already changed were restored, so the machine is back in the state it was in before the request.",
+            ToggleOutcome.PartialFailure =>
+                "The switch did not finish and at least one adapter kept its new state. Reconnect from the menu, or enable the adapter from Windows settings. The next start also reconciles the state journal.",
+            ToggleOutcome.JournalWriteFailed =>
+                "The state journal could not be written, so no adapter was changed. The machine is still in the state it was in before the request.",
+            _ =>
+                "The switch failed unexpectedly. The log folder has the details.",
+        };
+
+        return string.IsNullOrEmpty(detail)
+            ? text
+            : string.Create(CultureInfo.InvariantCulture, $"{text} ({detail})");
+    }
 }
