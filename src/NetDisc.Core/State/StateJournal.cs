@@ -82,8 +82,16 @@ public sealed class StateJournal
 
         try
         {
-            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var document = JsonSerializer.Deserialize<StateDocument>(stream, SerializerOptions);
+            // The stream is closed before any decision is acted on. Quarantine
+            // renames the file, and a rename fails while this handle is open, so
+            // a document that is read but then rejected would be quarantined on
+            // the next start instead of this one.
+            StateDocument? document;
+
+            using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                document = JsonSerializer.Deserialize<StateDocument>(stream, SerializerOptions);
+            }
 
             if (document is null)
             {
