@@ -27,35 +27,39 @@ normally follows within 30 days; the advisory is published once a fix ships.
 
 ## What the current tree does
 
-The code in `main` does not change network state. It enumerates adapters,
-classifies them, writes a log, and shows a tray icon whose menu opens the log
-folder or exits.
+The code in `main` enumerates adapters, classifies them, writes a log, and shows a
+tray icon whose menu opens the log folder or exits. It also contains a switching
+engine, and exactly one thing invokes it today: startup reconciliation.
+
+At start, if a journal from an earlier run exists, the adapters it recorded are
+re-enabled through `netsh` and the journal is removed. That is the only path in
+the tree that changes network state, and it can only enable. No menu item, double
+click or command line disables an adapter yet; the tray toggle is the next change.
 
 One asymmetry is worth stating plainly: the executable manifest requests
-administrator rights already, because the switching feature that follows needs
-them. Today that elevation is not used for anything a standard user could not
-do, but the process does run with a high integrity token.
+administrator rights, and that elevation is now used by reconciliation and will be
+used by the toggle. The process runs with a high integrity token at all times.
 
-The realistic failure modes today are a wrong classification or an unexpected
-log entry. They are not an offline machine.
+The realistic failure modes today are a wrong classification, an unexpected log
+entry, or reconciliation enabling an adapter it should have left alone. A defect
+cannot take the machine offline, because nothing in the tree can disable a device.
 
 ## Planned safeguards, not in force yet
 
-The following are design commitments for the switching change. None of them
-exists in the current tree, and a reader must not rely on them until that change
-is merged. The status table in `README.md` tracks the same list.
+The following are design commitments that are not in the tree. A reader must not
+rely on them until the change that implements them is merged. The status table in
+`README.md` tracks the same list.
 
-- A state journal written before the first adapter is touched, so a crash leaves
-  a record of what to restore.
-- A startup pass that re-enables whatever the tool disabled, including after a
-  reboot, because a disabled device survives one.
-- Rollback of adapters already changed when a later step in the same operation
-  fails.
 - A `--force-enable-all` escape hatch for the case where the journal is lost.
 - Refusal to run inside a Remote Desktop session unless explicitly allowed,
   because disconnecting the machine would drop the session being used to fix it.
 - A logon task with highest privileges that validates its executable path
   against user-writable locations before registering.
+
+The rest of the design is in force and is covered above: the journal is written
+before the first adapter is touched, adapters already changed are rolled back when
+a later step fails, and a journal left by an interrupted run is reconciled at the
+next start.
 
 ## Design boundaries
 
@@ -89,24 +93,22 @@ The 68 engines that did not detect it include Microsoft, Kaspersky, ESET,
 BitDefender, Fortinet, Sophos, Symantec and Trend Micro. The audit behind the
 assessment: no download API, no reflection, no decode or decryption, no embedded
 resources and no URL literal anywhere in `src/` or `tests/` - and none in the
-flagged assembly either, which was checked directly. The tree has one process
-start site, `TrayApplicationContext.TryStartShell`, which opens the log directory
-through the shell; there is no `netsh` call in it. Every file write goes to
-`%LOCALAPPDATA%\NetDiscTray` or to a temporary directory a test created for
-itself.
+flagged assembly either, which was checked directly. The tree has two process
+start sites: `TrayApplicationContext.TryStartShell`, which opens the log directory
+through the shell, and `ProcessRunner`, which runs `netsh.exe` with an argument
+list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
+directory a test created for itself.
 
 ### Why this shape attracts detections
 
 No mechanism is claimed for the recorded verdict: it was not reproduced, and the
 engine's rule is not public. What follows describes why binaries from this
-project are hard cases for heuristics, and it describes the shape the project
-will have once the switching change merges, not the shape of the file that was
-flagged.
+project are hard cases for heuristics. The flagged file was a test assembly, so
+none of it explains that particular result.
 
-- The switching executable will request administrator rights and call `netsh` to
-  disable network adapters. Process spawning plus network device manipulation is
-  a pattern it shares with software that genuinely deserves the label. Neither
-  exists in the tree today.
+- The executable requests administrator rights and runs `netsh.exe` to switch
+  network adapters. Process spawning plus network device manipulation is a
+  pattern it shares with software that genuinely deserves the label.
 - Single-file publishing extracts native libraries to a temporary directory at
   startup, which resembles a common unpacking technique.
 - Builds are unsigned. Most engines give an unsigned binary a lower benefit of
@@ -132,8 +134,9 @@ offered as one.
    in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
    in `FileAppLog`, and the single process start site,
    `TrayApplicationContext.TryStartShell`, which opens a known local directory.
-   The state journal and the `netsh` call are not in the tree yet; review them
-   when the switching change merges, not before.
+   The journal is `src/NetDisc.Core/State/StateJournal.cs`, and the only code
+   that runs `netsh.exe` is `src/NetDisc.Core/Switching/NetshAdapterSwitcher.cs`
+   together with `src/NetDisc.Core/Processes/ProcessRunner.cs`.
 
 ### What actually helps
 

@@ -4,14 +4,16 @@
 
 ```
 NetDisc.App（WinForms，requireAdministrator）
-    托盘图标、菜单、单实例守卫、计划任务注册
+    托盘图标、菜单、单实例守卫、启动对账
         |
         v
 NetDisc.Core（不引用 WinForms）
-    Adapters    AdapterFacts、AdapterClassifier、WindowsAdapterCatalog
-    Switching   NetshCommand、ProcessRunner、NetshAdapterSwitcher（下一个变更）
-    State       ToggleCoordinator、ModeState（下一个变更）
-    Journal     StateDocument、StateJournal（下一个变更）
+    Adapters    AdapterFacts、AdapterClassification、AdapterClassifier、
+                AdapterSnapshot、WindowsAdapterCatalog
+    Processes   ProcessRunner
+    State       StateDocument、StateJournal
+    Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
+                ToggleState、ToggleCoordinator
     Logging     IAppLog、FileAppLog
     Diagnostics SelfTestRunner
 ```
@@ -43,47 +45,49 @@ NetDisc.Core（不引用 WinForms）
 不确定时一律排除：误禁虚拟网卡会破坏 VPN 或容器网络，而漏判一块物理网卡可以
 通过只读诊断发现，并在后续变更中修正。
 
-## 切换流程（待实现）
+## 切换流程
 
-1. 枚举网卡，取分类为物理的集合，并记录当前启用状态。
-2. 在触碰任何网卡之前写入状态日志并落盘。
-3. 逐卡处理：断开时以太网在前、Wi-Fi 在后；恢复时 Wi-Fi 在前、以太网在后。
-4. 执行 `netsh interface set interface name=<名称> admin=disabled|enabled`，
-   使用参数数组而非拼接命令行；等待时带超时，随后以实际状态复核，不只信退出码。
-5. 任一步失败则回滚已改动的网卡；回滚也失败则进入 `Faulted`，保留日志待下次
-   启动处理。
+1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。
+2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线。
+3. 逐卡处理：先按 PnP 设备 ID 重新解析（失败则退到接口 ID），再以参数数组执行
+   `netsh interface set interface name=<名称> admin=disabled|enabled`。命令超时 20 秒，
+   随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。
+4. 连接名为空、含控制字符或含引号的，在任何进程启动之前直接拒绝。
+5. 任一步失败则回滚已改动的网卡，且回滚不受调用方取消影响；回滚也失败则进入
+   `Faulted`，保留日志待下次启动处理。
 
-失败分类：`AccessDenied`、`AdapterMissing`、`DriverRejected`、`Timeout`、
-`VerificationFailed`。不解析 netsh 的本地化输出，只看退出码与观测到的状态。
+结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、
+`StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 的本地化输出，只看
+退出码与观测到的状态。
 
-## 状态日志（待实现）
+## 状态日志
 
 位置：`%LOCALAPPDATA%\NetDiscTray\state.json`。
 
 ```json
 {
-  "schema_version": 1,
-  "mode": "Disconnected",
-  "phase": "Completed",
+  "version": 1,
+  "mode": "disconnected",
   "updated_utc": "2026-12-05T11:22:33.123Z",
-  "adapters": [
+  "entries": [
     {
       "pnp_device_id": "PCI\\VEN_8086&DEV_15B8",
+      "interface_id": "{1B2C3D4E-0000-0000-0000-000000000000}",
       "connection_name": "Ethernet",
-      "was_enabled": true,
-      "disabled_by_us": true,
-      "verified": true
+      "was_enabled": true
     }
   ]
 }
 ```
 
-不存 MAC、SSID、IP 与用户名。写入是原子的：同目录临时文件、`FileOptions.WriteThrough`
-刷盘、再重命名覆盖目标。
+不存 MAC、SSID、IP、主机名与用户名。写入是原子的：同目录 `.tmp` 文件先写、
+`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。无法解析、或 `version` 不是当前值的
+文件会被改名为 `state.json.corrupt-<时间戳>`，以免每次启动都被同一份文件阻断。
 
 恢复策略为 fail-open。设备禁用状态会被操作系统跨重启保留，因此一个没有运行的
-工具不能把机器留在离线状态：启动时把日志中「由我们禁用」的网卡全部启用，并删除
-日志文件。取舍很明确——主动断网不会跨越崩溃或重启。
+工具不能把机器留在离线状态：启动时把日志中 `was_enabled` 为 true 的网卡重新启用，
+并删除日志。没有日志时不动任何网卡，这样用户在本工具之外主动禁用的网卡不会被
+误启用。取舍很明确——断网不会跨越重启。
 
 ## 路径
 

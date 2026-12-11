@@ -58,6 +58,17 @@ gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message
 dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 ```
 
+默认输出是网卡清单。三个开关各回答一个问题，都不改变网络状态、也不写入状态目录：
+
+| 开关 | 输出 |
+| --- | --- |
+| `--list-adapters` | 同上清单；与其它开关同时给出时也强制打印 |
+| `--plan` | 一次断网会禁用哪些网卡，下次启动会恢复哪些 |
+| `--status` | 一行：`state=connected\|disconnected\|faulted journal=<状态>` |
+
+`--plan` 与 `--status` 直接读 `state.json`，不走 `StateJournal.Read`——后者会把不可用
+的文件改名移走，而诊断不应改变任何东西。
+
 `--require-physical` 在没有 `High` 置信度物理网卡时以退出码 3 结束。不要在托管 CI
 运行器上使用该参数：那类机器是虚拟机、网卡挂在 `VMBUS` 总线上，按设计会被分类器
 排除。

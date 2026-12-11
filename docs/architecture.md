@@ -4,15 +4,17 @@
 
 ```
 NetDisc.App (WinForms, requireAdministrator)
-    tray icon, menu, single instance guard, scheduled task registration
+    tray icon, menu, single instance guard, startup reconciliation
         |
         v
 NetDisc.Core (no WinForms)
-    Adapters   AdapterFacts, AdapterClassifier, WindowsAdapterCatalog
-    Switching  NetshCommand, ProcessRunner, NetshAdapterSwitcher   (next change)
-    State      ToggleCoordinator, ModeState                        (next change)
-    Journal    StateDocument, StateJournal                         (next change)
-    Logging    IAppLog, FileAppLog
+    Adapters    AdapterFacts, AdapterClassification, AdapterClassifier,
+                AdapterSnapshot, WindowsAdapterCatalog
+    Processes   ProcessRunner
+    State       StateDocument, StateJournal
+    Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
+                ToggleState, ToggleCoordinator
+    Logging     IAppLog, FileAppLog
     Diagnostics SelfTestRunner
 ```
 
@@ -46,54 +48,60 @@ Ambiguity is resolved towards exclusion. Disabling a virtual adapter breaks VPN
 or container networking, whereas a missed physical adapter is visible through
 the read-only diagnostics and can be corrected in a follow-up change.
 
-## Switching (planned)
+## Switching
 
-1. Enumerate adapters, keep the classified physical set, snapshotted with the
-   current enabled state.
-2. Write the state journal and flush it to disk before touching any adapter.
-3. For each adapter, in order: Ethernet before Wi-Fi when disconnecting, Wi-Fi
-   before Ethernet when reconnecting.
-4. Run `netsh interface set interface name=<name> admin=disabled|enabled` with
-   an argument list rather than a command string, wait with a timeout, then
-   verify the resulting state instead of trusting the exit code alone.
-5. Roll back the adapters already changed if any step fails; a failed rollback
-   leaves the tool in `Faulted` and the journal is kept for the next start.
+1. Enumerate adapters and keep the classified physical ones that are currently
+   enabled, in enumeration order.
+2. Write the state journal and flush it to disk before touching any adapter. A
+   journal that cannot be written stops the operation while the machine is still
+   online.
+3. For each adapter: resolve it again by PnP device id, falling back to the
+   interface id, then run `netsh interface set interface name=<name>
+   admin=disabled|enabled` with an argument list rather than a command string.
+   The command has a 20 second timeout; the resulting state is then re-read for up
+   to 10 seconds instead of trusting the exit code alone.
+4. A connection name that is empty, contains a control character or contains a
+   quote is refused before any process starts.
+5. If a step fails, the adapters already changed are enabled again without the
+   caller's cancellation token. A rollback that also fails leaves the tool in
+   `Faulted` and keeps the journal for the next start.
 
-Failure classes: `AccessDenied`, `AdapterMissing`, `DriverRejected`, `Timeout`,
-`VerificationFailed`. Localized `netsh` output is never parsed; only exit codes
-and the observed adapter state are used.
+Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
+`StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never
+parsed; only exit codes and the observed adapter state are used.
 
-## State journal (planned)
+## State journal
 
 Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
 
 ```json
 {
-  "schema_version": 1,
-  "mode": "Disconnected",
-  "phase": "Completed",
+  "version": 1,
+  "mode": "disconnected",
   "updated_utc": "2026-12-05T11:22:33.123Z",
-  "adapters": [
+  "entries": [
     {
       "pnp_device_id": "PCI\\VEN_8086&DEV_15B8",
+      "interface_id": "{1B2C3D4E-0000-0000-0000-000000000000}",
       "connection_name": "Ethernet",
-      "was_enabled": true,
-      "disabled_by_us": true,
-      "verified": true
+      "was_enabled": true
     }
   ]
 }
 ```
 
-No MAC address, SSID, IP address or user name is stored. Writing is atomic: a
-temporary file in the same directory, flushed with `FileOptions.WriteThrough`,
-then renamed over the target.
+No MAC address, SSID, IP address, host name or user name is stored. Writing is
+atomic: a `.tmp` sibling is written, flushed to disk with `Flush(flushToDisk)`,
+then renamed over the target. A file that cannot be parsed, or that carries
+another `version`, is renamed to `state.json.corrupt-<timestamp>` so the next
+start is not blocked by it again.
 
 Recovery is fail-open. Disabling a device is persisted by the operating system
-across reboots, so a tool that is not running must not leave the machine
-offline: on start, every adapter recorded as disabled by the tool is enabled
-again and the journal is removed. The trade-off is explicit - a deliberate
-disconnection does not survive a crash or a reboot.
+across reboots, so a tool that is not running must not leave the machine offline:
+on start, every adapter recorded with `was_enabled` true is enabled again and the
+journal is removed. A missing journal means nothing is touched, which is what
+keeps a deliberate disable made outside this tool intact. The trade-off is
+explicit - a disconnection does not survive a restart.
 
 ## Paths
 

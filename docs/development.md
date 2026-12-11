@@ -64,6 +64,19 @@ tag keeps patch releases flowing while staying reviewable in the diff.
 dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 ```
 
+The default output is the adapter list. Three flags answer a single question, and
+none of them changes network state or writes to the state directory:
+
+| Flag | Output |
+| --- | --- |
+| `--list-adapters` | the same list, printed even when another flag is present |
+| `--plan` | what a disconnect would disable, and what the next start would restore |
+| `--status` | one line: `state=connected|disconnected|faulted journal=<status>` |
+
+`--plan` and `--status` read `state.json` directly rather than through
+`StateJournal.Read`, because that method moves an unusable file aside and a
+diagnostic must not change anything.
+
 `--require-physical` makes the tool exit with code 3 when no adapter reaches
 `High` confidence. Do not use that flag on a hosted CI runner: those machines
 are virtual, their adapters sit on the `VMBUS` bus, and the classifier excludes
