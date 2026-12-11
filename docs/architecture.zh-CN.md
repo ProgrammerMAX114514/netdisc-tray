@@ -4,7 +4,7 @@
 
 ```
 NetDisc.App（WinForms，requireAdministrator）
-    托盘图标、菜单、单实例守卫、启动对账
+    托盘图标、菜单、单实例守卫、启动对账、切换命令
         |
         v
 NetDisc.Core（不引用 WinForms）
@@ -60,6 +60,25 @@ NetDisc.Core（不引用 WinForms）
 `StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 的本地化输出，只看
 退出码与观测到的状态。
 
+## 托盘菜单
+
+只有一条命令，文案由协调器状态决定：
+
+| 协调器状态 | 图标 | 菜单项 | 状态行 |
+| --- | --- | --- | --- |
+| `Connected` | 绿色圆底、白色对勾 | `Disconnect` | `Status: connected (N adapters)` |
+| `Disconnecting` | 琥珀色圆底、三个点 | 禁用 | `Status: disconnecting` |
+| `Disconnected` | 红色圆底、白斜线 | `Reconnect` | `Status: disconnected` |
+| `Reconnecting` | 琥珀色圆底、三个点 | 禁用 | `Status: reconnecting` |
+| `Faulted` | 灰色圆底、感叹号 | `Reconnect` | `Status: faulted, see the log` |
+
+图标与状态取自协调器，网卡数量来自另一次枚举。枚举失败时状态行去掉数量但保留状态，
+因此菜单不会宣称一个状态日志并不承认的连接状态。切换失败会弹对话框，描述的是机器
+当前处于什么状态，而不是内部的 outcome 名称。
+
+菜单项在首次枚举完成前禁用，切换进行中也禁用：在网卡清单尚未确定时发出的请求，
+会和它即将作废的那次查询打起来。
+
 ## 状态日志
 
 位置：`%LOCALAPPDATA%\NetDiscTray\state.json`。
@@ -101,8 +120,13 @@ NetDisc.Core（不引用 WinForms）
 
 ## 线程模型
 
-UI 线程独占托盘图标。切换逻辑在单一闸门之后执行，双击、菜单命令与定时器不会
-并发；被拒绝的请求立即返回 `Busy`，不排队。状态由日志与观测结果推导，不盲目缓存。
+UI 线程独占托盘图标与菜单。切换逻辑在协调器内部的单一闸门之后执行，两次菜单命令、
+或菜单命令与启动对账，都不会并发；被拒绝的请求立即返回 `Busy`，不排队。切换进行中
+菜单项禁用，忙碌图标在调用之前就画上去——即使 `netsh` 要跑几秒，点击也必须看起来
+已经被接收。状态由日志与观测结果推导，不盲目缓存。
+
+枚举与切换跑在工作线程上；结果通过首次空闲回调捕获的 WinForms 同步上下文回到控件，
+工作线程不直接写控件。
 
 ## 文本策略
 

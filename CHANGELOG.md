@@ -21,6 +21,16 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 - Tray host: notification icon drawn at runtime in four states, single instance
   guard, `requireAdministrator` manifest with per-monitor DPI awareness, and
   unhandled exception boundaries.
+- Switching engine: write-ahead state journal with an atomic write and a
+  quarantine for unreadable files, a `netsh` wrapper that passes an argument
+  list, times out and verifies the device state, and a coordinator that rolls
+  back adapters already changed when a later one fails.
+- Startup reconciliation of a journal left by an interrupted run, before the
+  tray icon appears.
+- One tray menu command that disconnects while connected and reconnects
+  otherwise, with busy, disconnected and faulted states, and a dialog that
+  describes what happened when a switch fails.
+- Hardware test plan in `docs/testing.md` and `docs/testing.zh-CN.md`.
 
 ### Changed
 
@@ -35,4 +45,4 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 ## [0.1.0]
 
 Not released yet. The first tag will carry the features listed under
-`Unreleased`, once switching is implemented and verified on a virtual machine.
+`Unreleased`, once switching is verified on hardware.

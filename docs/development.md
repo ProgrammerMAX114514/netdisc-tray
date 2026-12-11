@@ -82,6 +82,21 @@ diagnostic must not change anything.
 are virtual, their adapters sit on the `VMBUS` bus, and the classifier excludes
 them by design.
 
+## Manual testing on hardware
+
+The unit tests run against fakes, so they cannot show that `netsh` disables a
+real adapter or that Windows keeps it disabled across a restart.
+[docs/testing.md](testing.md) lists the cases, the expected tray state and log
+line for each, and how to restore connectivity when the tray cannot be used.
+
+Two rules for anyone running them:
+
+- Use a machine whose loss of connectivity is acceptable: a snapshot, a restore
+  point, and a local console. A remote session ends at the first successful
+  disconnect.
+- Keep `state.json` and the log file when a case fails. They are the only record
+  of what the tool believed it was doing.
+
 ## Pull requests
 
 The binding rules are in `CONTRIBUTING.md`. In short:

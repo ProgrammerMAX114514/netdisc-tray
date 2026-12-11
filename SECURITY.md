@@ -27,22 +27,31 @@ normally follows within 30 days; the advisory is published once a fix ships.
 
 ## What the current tree does
 
-The code in `main` enumerates adapters, classifies them, writes a log, and shows a
-tray icon whose menu opens the log folder or exits. It also contains a switching
-engine, and exactly one thing invokes it today: startup reconciliation.
+The code in this tree enumerates adapters, classifies them, writes a log, and
+shows a tray icon with one switch command: `Disconnect` while the machine is
+online, `Reconnect` after the tool disabled the adapters. The menu is the only
+way to start a switch; a double click does nothing yet.
 
-At start, if a journal from an earlier run exists, the adapters it recorded are
-re-enabled through `netsh` and the journal is removed. That is the only path in
-the tree that changes network state, and it can only enable. No menu item, double
-click or command line disables an adapter yet; the tray toggle is the next change.
+Disconnecting writes a state journal, then runs
+`netsh interface set interface name=... admin=disabled` once per included
+adapter, and verifies the device state afterwards instead of trusting the exit
+code. If an adapter fails, the adapters already disabled in that operation are
+enabled again and the journal is removed, because it would describe a state that
+no longer exists. Reconnecting and startup reconciliation both read the journal
+and enable exactly the adapters it records; a start with no journal touches
+nothing.
 
 One asymmetry is worth stating plainly: the executable manifest requests
-administrator rights, and that elevation is now used by reconciliation and will be
-used by the toggle. The process runs with a high integrity token at all times.
+administrator rights, so the process runs with a high integrity token at all
+times. That elevation is what lets the menu command disable a device.
 
-The realistic failure modes today are a wrong classification, an unexpected log
-entry, or reconciliation enabling an adapter it should have left alone. A defect
-cannot take the machine offline, because nothing in the tree can disable a device.
+The realistic failure modes are a wrong classification (an adapter disabled that
+should have been left alone), a switch that fails halfway, and a journal that
+cannot be written. The last two are handled: rollback restores the adapters
+already changed, and a journal that cannot be written stops the operation before
+any adapter is touched. A wrong classification is the one no code undoes on its
+own. The journal records what was disabled, so `Reconnect` and the next start
+restore it, but the adapter stays disabled until one of those two happens.
 
 ## Planned safeguards, not in force yet
 
@@ -132,11 +141,13 @@ offered as one.
    twenty among seventy.
 3. Read the code paths that matter, all of which are small: adapter enumeration
    in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
-   in `FileAppLog`, and the single process start site,
+   in `FileAppLog`, and the only shell start site,
    `TrayApplicationContext.TryStartShell`, which opens a known local directory.
-   The journal is `src/NetDisc.Core/State/StateJournal.cs`, and the only code
-   that runs `netsh.exe` is `src/NetDisc.Core/Switching/NetshAdapterSwitcher.cs`
-   together with `src/NetDisc.Core/Processes/ProcessRunner.cs`.
+   The journal is `src/NetDisc.Core/State/StateJournal.cs`, the code that decides
+   what to switch is `src/NetDisc.Core/Switching/ToggleCoordinator.cs`, and the
+   only code that runs `netsh.exe` is
+   `src/NetDisc.Core/Switching/NetshAdapterSwitcher.cs` together with
+   `src/NetDisc.Core/Processes/ProcessRunner.cs`.
 
 ### What actually helps
 

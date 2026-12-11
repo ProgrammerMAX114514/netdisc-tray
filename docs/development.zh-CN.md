@@ -73,6 +73,19 @@ dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 运行器上使用该参数：那类机器是虚拟机、网卡挂在 `VMBUS` 总线上，按设计会被分类器
 排除。
 
+## 真机测试
+
+单元测试跑在替身上，因此证明不了 `netsh` 能否禁用一块真实网卡，也证明不了 Windows
+重启后是否仍保持禁用。[docs/testing.zh-CN.md](testing.zh-CN.md) 列出了用例、每个用例
+预期的托盘状态与日志行，以及托盘不可用时如何恢复连接。
+
+执行者需要守住两条：
+
+- 用一台断网也无所谓的机器：快照、还原点、并且有本地控制台。第一次成功断网，远程
+  会话就结束了。
+- 用例失败时保留 `state.json` 与日志文件，它们是工具当时认为自己正在做什么的唯一
+  证据。
+
 ## 拉取请求
 
 绑定规则见 `CONTRIBUTING.md`，要点：

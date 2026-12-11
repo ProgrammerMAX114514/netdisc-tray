@@ -12,12 +12,12 @@ adapters, and reconnects by enabling them. .NET 10, WinForms `NotifyIcon`, no
 installer.
 
 **Current state matters more than the design.** The tree enumerates adapters,
-classifies them, writes a log, shows a tray icon, and contains a switching engine:
-journal, `netsh`, rollback and startup reconciliation. Exactly one thing invokes
-the engine today - reconciliation at start, which can only enable adapters. No
-menu item or double click disables one yet; the tray toggle is the next change.
-Never describe planned behaviour in the present tense, in code comments, README,
-`SECURITY.md` or a pull request body.
+classifies them, writes a log, shows a tray icon with one switch command, and
+contains the switching engine: journal, `netsh`, rollback and startup
+reconciliation. The menu command and startup reconciliation call the same
+coordinator. A double click is not wired up, and start at logon is not
+implemented. Never describe planned behaviour in the present tense, in code
+comments, README, `SECURITY.md` or a pull request body.
 
 ## Non-negotiable design rules
 
@@ -30,11 +30,13 @@ makes a test pass.
    diagnostics. Do not add an "include virtual adapters" switch, a confidence
    override or a user-supplied filter to work around a classification gap. Fix
    the marker list and add a test instead.
-2. **Never disable an adapter outside a virtual machine.** The development
-   machine is not a test target. Real switching needs a snapshot you can revert,
-   a second control channel that does not use the NIC under test, and evidence
-   written to disk before the network drops. Do not run it because the code
-   "looks correct".
+2. **The agent never runs a switch.** The development machine is not a test
+   target: a successful disconnect ends the session that would report the result.
+   Real switching is verified by the owner on hardware, following
+   `docs/testing.md`, with a snapshot or restore point and a local console.
+   Agent-side verification stops at the read-only selftest. Do not run the tray
+   executable, and do not call `DisconnectAsync`, because the code "looks
+   correct".
 3. **Localized console output is not a contract.** `netsh` writes differently
    depending on the system language, so the switcher uses the exit code and a
    re-read of the adapter state and never parses stdout. The output is captured
@@ -139,10 +141,11 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |
 | `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher`, rollback |
-| `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, status text |
+| `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
-| `docs/architecture.md` | Layers, classification order, planned switching |
+| `docs/architecture.md` | Layers, classification order, switching, tray states |
+| `docs/testing.md` | Hardware cases, expected tray state and log line per case |
 
 Documentation written for people keeps a Chinese counterpart: the same name plus
 `.zh-CN.md`, both changed in one commit or neither. This file is the exception.

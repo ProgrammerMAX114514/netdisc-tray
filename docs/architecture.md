@@ -4,7 +4,8 @@
 
 ```
 NetDisc.App (WinForms, requireAdministrator)
-    tray icon, menu, single instance guard, startup reconciliation
+    tray icon, menu, single instance guard, startup reconciliation,
+    switch command
         |
         v
 NetDisc.Core (no WinForms)
@@ -70,6 +71,28 @@ Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never
 parsed; only exit codes and the observed adapter state are used.
 
+## Tray menu
+
+One command, labelled from the coordinator's state:
+
+| Coordinator state | Icon | Menu item | Status line |
+| --- | --- | --- | --- |
+| `Connected` | green circle, white tick | `Disconnect` | `Status: connected (N adapters)` |
+| `Disconnecting` | amber circle, three dots | disabled | `Status: disconnecting` |
+| `Disconnected` | red circle, white slash | `Reconnect` | `Status: disconnected` |
+| `Reconnecting` | amber circle, three dots | disabled | `Status: reconnecting` |
+| `Faulted` | grey circle, exclamation | `Reconnect` | `Status: faulted, see the log` |
+
+The icon and the state come from the coordinator; the adapter count comes from a
+separate enumeration. When that enumeration fails the status line drops the count
+but keeps the state, so the menu never claims a connectivity the journal
+disagrees with. A failed switch opens a dialog that describes the resulting
+state, not the internal outcome name.
+
+The menu item is disabled until the first enumeration finishes, and again while a
+switch runs: a request sent before the adapter list is known would race the query
+it is about to invalidate.
+
 ## State journal
 
 Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
@@ -116,10 +139,17 @@ privileges must not point at a user-writable directory.
 
 ## Threading
 
-The UI thread owns the notification icon. Switching runs behind a single gate
-so that a double click, a menu command and a timer tick cannot overlap; a
-rejected attempt returns `Busy` immediately instead of queuing. State is
-derived from the journal and the observed adapter state, never cached blindly.
+The UI thread owns the notification icon and the menu. Switching runs behind a
+single gate inside the coordinator, so two menu commands, or a menu command and
+startup reconciliation, cannot overlap; a rejected attempt returns `Busy`
+immediately instead of queuing. The menu item is disabled while a switch runs,
+and the busy glyph is applied before the call, because the click has to look
+registered even when `netsh` takes several seconds. State is derived from the
+journal and the observed adapter state, never cached blindly.
+
+Enumeration and switching run on worker threads. Results reach the controls
+through the Windows Forms synchronization context captured on the first idle
+callback, so no control is written from a worker.
 
 ## Text policy
 
