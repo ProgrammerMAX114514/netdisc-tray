@@ -367,6 +367,118 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
+    public async Task ObserveDropsTheJournalWhenEveryTargetIsEnabledAgain()
+    {
+        // The user enables the adapter from Device Manager while the tool runs.
+        // The journal still records a disconnect that no longer exists, and the
+        // tray would keep offering a reconnect for it until the next start.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        await coordinator.DisconnectAsync();
+        var callsAfterDisconnect = switcher.Calls.Count;
+
+        adapter.Enabled = true;
+        var snapshots = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(snapshots);
+
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.Equal(ToggleState.Connected, coordinator.State);
+        Assert.False(journal.Exists);
+        Assert.True(log.Contains("toggle.observed_restored"));
+        Assert.Equal(callsAfterDisconnect, switcher.Calls.Count);
+    }
+
+    [Fact]
+    public async Task ObserveKeepsDisconnectedWhileATargetIsStillDisabled()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        await coordinator.DisconnectAsync();
+        var callsAfterDisconnect = switcher.Calls.Count;
+        var snapshots = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(snapshots);
+
+        Assert.Equal(ToggleState.Disconnected, result.State);
+        Assert.True(journal.Exists);
+        Assert.Equal(callsAfterDisconnect, switcher.Calls.Count);
+    }
+
+    [Fact]
+    public async Task ObserveDoesNotClearFaulted()
+    {
+        // Faulted means the last operation did not finish cleanly. An adapter
+        // enabled from outside must not turn that into a clean state: only an
+        // explicit request or the next start may claim the machine is fine.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var first = catalog.Add("A", enabled: true);
+        catalog.Add("B", enabled: true);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            Behaviour = (target, enabled) =>
+                target.ConnectionName == "A" && enabled ? Rejected
+                : target.ConnectionName == "B" ? Rejected
+                : Success,
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        await coordinator.DisconnectAsync();
+        Assert.Equal(ToggleState.Faulted, coordinator.State);
+
+        first.Enabled = true;
+        var snapshots = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(snapshots);
+
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task ObserveWithoutJournalTreatsAnAdapterItDidNotDisableAsTheUsers()
+    {
+        // The polling refresh runs while no journal exists on a machine where
+        // the user disabled an adapter on purpose. It must stay connected and
+        // must not enable anything.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var snapshots = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(snapshots);
+
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.False(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+    }
+
+    [Fact]
     public async Task StartupRecoveryTouchesNothingWhenNoJournalExists()
     {
         using var directory = new TemporaryDirectory();

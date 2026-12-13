@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -21,6 +22,15 @@ namespace NetDisc.App;
 /// </summary>
 internal sealed class TrayApplicationContext : ApplicationContext
 {
+    /// <summary>
+    /// How often the tray re-reads the adapter state on its own. A network
+    /// change raises an event that refreshes immediately, so this is only the
+    /// backstop for the changes the event does not report: a driver reset that
+    /// leaves the address unchanged, or an event that arrives before the device
+    /// state has settled.
+    /// </summary>
+    private const int PollIntervalMilliseconds = 30_000;
+
     private readonly IAppLog _log;
     private readonly IAdapterCatalog _catalog;
     private readonly ToggleCoordinator _coordinator;
@@ -28,10 +38,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _toggleItem;
+    private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly Dictionary<TrayIconState, Icon> _icons = new();
 
     private SynchronizationContext? _uiContext;
     private bool _switching;
+    private bool _refreshing;
+    private bool _refreshQueued;
+    private bool _disposed;
+    private (ToggleState State, int Count, bool Switching)? _painted;
 
     public TrayApplicationContext(IAppLog log, IAdapterCatalog catalog, ToggleCoordinator coordinator)
     {
@@ -77,6 +92,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // and the icon cannot disagree about what is happening.
         _icon.DoubleClick += OnToggle;
 
+        // A Windows Forms timer, not a System.Threading one: the tick has to
+        // arrive on the thread that owns the controls.
+        _pollTimer = new System.Windows.Forms.Timer { Interval = PollIntervalMilliseconds };
+        _pollTimer.Tick += OnPollTick;
+
         // The catalog query is started from the first idle callback, not from the
         // constructor: until Application.Run enters the message loop there is no
         // Windows Forms synchronization context to post results back to.
@@ -88,7 +108,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Application.Idle -= OnFirstIdle;
 
         _uiContext = SynchronizationContext.Current;
-        _ = RefreshStatusAsync();
+
+        // The event arrives on a worker thread and is only a hint: it fires for
+        // any address change, and it can fire several times for one adapter.
+        // Both entries converge in RequestRefresh, which coalesces them.
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        _pollTimer.Start();
+
+        _ = RefreshStatusAsync(announce: true);
     }
 
     /// <summary>
@@ -96,16 +123,29 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// state. The enumeration runs on a worker thread; the contact with the
     /// controls happens on the UI thread through <see cref="PostUi"/>.
     /// </summary>
-    private async Task RefreshStatusAsync()
+    /// <param name="announce">
+    /// True when the refresh is the visible result of something the user did -
+    /// starting the tool or switching. Only those write a snapshot line, so a
+    /// thirty second poll cannot turn the log into a list of identical entries.
+    /// </param>
+    private async Task RefreshStatusAsync(bool announce)
     {
-        var state = _coordinator.State;
-        var enabledPhysical = 0;
-        var counted = true;
+        IReadOnlyList<AdapterSnapshot>? adapters = null;
 
         try
         {
-            var adapters = await _catalog.EnumerateAsync().ConfigureAwait(false);
+            adapters = await _catalog.EnumerateAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _log.LogError("catalog.failed", exception);
+        }
 
+        var state = _coordinator.State;
+        var enabledPhysical = 0;
+
+        if (adapters is not null)
+        {
             foreach (var adapter in adapters)
             {
                 if (adapter.Classification.Include && adapter.IsEnabled)
@@ -114,18 +154,84 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 }
             }
 
-            _log.LogInfo(
-                "catalog.snapshot",
-                ("adapters", adapters.Count),
-                ("physical_enabled", enabledPhysical));
+            // The observation decides whether the journal still describes this
+            // machine: an adapter enabled from Device Manager, or a USB adapter
+            // that was unplugged, makes the record stale. Observe never changes
+            // an adapter, and a rejected call (a switch holds the gate) leaves
+            // the state as the switch reported it.
+            try
+            {
+                state = _coordinator.Observe(adapters).State;
+            }
+            catch (Exception exception)
+            {
+                _log.LogError("tray.reconcile_failed", exception);
+            }
+
+            if (announce)
+            {
+                _log.LogInfo(
+                    "catalog.snapshot",
+                    ("adapters", adapters.Count),
+                    ("physical_enabled", enabledPhysical));
+            }
+        }
+
+        PostUi(() => ApplyState(state, adapters is null ? null : enabledPhysical));
+    }
+
+    private void OnPollTick(object? sender, EventArgs e) => RequestRefresh();
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        // This arrives on a worker thread. It is a hint, not a state: it fires
+        // for any address change and can fire several times for one adapter.
+        PostUi(RequestRefresh);
+    }
+
+    /// <summary>
+    /// Starts a refresh, or queues one behind the refresh already running.
+    /// </summary>
+    private void RequestRefresh()
+    {
+        if (_disposed || _switching)
+        {
+            // A switch repaints when it finishes. Refreshing in the middle would
+            // paint the state the switch is about to change.
+            return;
+        }
+
+        if (_refreshing)
+        {
+            _refreshQueued = true;
+            return;
+        }
+
+        _ = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        _refreshing = true;
+
+        try
+        {
+            do
+            {
+                _refreshQueued = false;
+                await RefreshStatusAsync(announce: false).ConfigureAwait(true);
+            }
+            while (_refreshQueued && !_switching && !_disposed);
         }
         catch (Exception exception)
         {
-            _log.LogError("catalog.failed", exception);
-            counted = false;
+            // A refresh is background work. It must not reach the message loop.
+            _log.LogError("tray.refresh_failed", exception);
         }
-
-        PostUi(() => ApplyState(state, counted ? enabledPhysical : null));
+        finally
+        {
+            _refreshing = false;
+        }
     }
 
     /// <summary>
@@ -135,6 +241,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </summary>
     private void ApplyState(ToggleState state, int? enabledPhysical)
     {
+        // A poll repaints the same three controls every thirty seconds otherwise.
+        // The busy flag is part of the key because it decides the menu item's
+        // enabled state: leaving it out would keep the command greyed out after
+        // a switch whose result matched what was already on screen.
+        var key = (state, enabledPhysical ?? -1, _switching);
+
+        if (_painted == key)
+        {
+            return;
+        }
+
+        _painted = key;
+
         switch (state)
         {
             case ToggleState.Disconnected:
@@ -216,6 +335,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _icon.Text = Strings.TooltipBusy;
             _toggleItem.Enabled = false;
 
+            // These were written outside ApplyState, so the cached key no longer
+            // describes the controls. Clearing it forces the repaint that
+            // follows the switch to run even when the state did not change.
+            _painted = null;
+
             ToggleResult result;
 
             try
@@ -254,7 +378,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // command greyed out for the rest of the session.
         try
         {
-            await RefreshStatusAsync().ConfigureAwait(true);
+            await RefreshStatusAsync(announce: true).ConfigureAwait(true);
         }
         catch (Exception exception)
         {
@@ -277,7 +401,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
             return;
         }
 
-        _uiContext.Post(_ => action(), null);
+        try
+        {
+            _uiContext.Post(_ => action(), null);
+        }
+        catch (InvalidOperationException)
+        {
+            // The address event can arrive on a worker thread while the message
+            // loop shuts down, when there is no message queue left to post to.
+            // Nothing needs repainting at that point.
+        }
     }
 
     private void OnOpenLogFolder(object? sender, EventArgs e)
@@ -312,7 +445,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            _disposed = true;
+
             Application.Idle -= OnFirstIdle;
+            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+            _pollTimer.Stop();
+            _pollTimer.Tick -= OnPollTick;
+            _pollTimer.Dispose();
             _icon.DoubleClick -= OnToggle;
             _icon.Visible = false;
             _icon.Dispose();
