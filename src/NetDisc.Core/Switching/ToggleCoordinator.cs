@@ -330,6 +330,100 @@ public sealed class ToggleCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reconciles the state against an observation of the adapters. It never
+    /// changes an adapter: when every adapter the journal records is enabled
+    /// again, or gone, the record no longer describes the machine, so it is
+    /// dropped and the state returns to connected.
+    /// </summary>
+    /// <remarks>
+    /// The user can enable an adapter from Device Manager while the tool runs,
+    /// and a USB adapter can be unplugged. Without this the tray would keep
+    /// claiming a disconnect that no longer exists until the next start. A
+    /// journal that cannot be read, or one that still matches the device state,
+    /// leaves the state alone. <see cref="ToggleState.Faulted"/> in particular
+    /// is not cleared here: it means the last operation did not finish cleanly,
+    /// and only an explicit request or the next start may claim otherwise.
+    /// </remarks>
+    public ToggleResult Observe(IReadOnlyList<AdapterSnapshot> snapshots)
+    {
+        ArgumentNullException.ThrowIfNull(snapshots);
+
+        if (!_gate.Wait(0))
+        {
+            return new ToggleResult(State, ToggleOutcome.Busy, null);
+        }
+
+        try
+        {
+            var current = State;
+
+            if (current is ToggleState.Disconnecting or ToggleState.Reconnecting or ToggleState.Faulted)
+            {
+                return new ToggleResult(current, ToggleOutcome.NothingToDo, null);
+            }
+
+            var read = _journal.Read();
+
+            if (read.Status != JournalStatus.Loaded || read.Document is null)
+            {
+                return new ToggleResult(current, ToggleOutcome.NothingToDo, read.Status.ToString());
+            }
+
+            var targets = TargetsFromJournal(read.Document);
+
+            if (targets.Count == 0)
+            {
+                _journal.Clear();
+                SetState(ToggleState.Connected);
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "empty journal");
+            }
+
+            var stillDisabled = CountDisabled(snapshots, targets);
+
+            if (stillDisabled > 0)
+            {
+                if (current != ToggleState.Disconnected)
+                {
+                    _log.LogInfo("toggle.observed_disconnected", ("adapters", stillDisabled));
+                    SetState(ToggleState.Disconnected);
+                }
+
+                return new ToggleResult(State, ToggleOutcome.NothingToDo, null);
+            }
+
+            // Every adapter the journal names is enabled again or gone. Keeping
+            // the record would make the next start enable adapters that are
+            // already on, and the tray would keep offering a reconnect for a
+            // disconnect that no longer exists.
+            _journal.Clear();
+            _log.LogInfo("toggle.observed_restored", ("adapters", targets.Count));
+            SetState(ToggleState.Connected);
+            return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "restored outside the tool");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static int CountDisabled(IReadOnlyList<AdapterSnapshot> snapshots, List<SwitchTarget> targets)
+    {
+        var disabled = 0;
+
+        foreach (var target in targets)
+        {
+            var snapshot = Find(snapshots, target);
+
+            if (snapshot is not null && !snapshot.IsEnabled)
+            {
+                disabled++;
+            }
+        }
+
+        return disabled;
+    }
+
     private static List<SwitchTarget> SelectTargets(IReadOnlyList<AdapterSnapshot> snapshots)
     {
         var targets = new List<SwitchTarget>();
@@ -479,17 +573,7 @@ public sealed class ToggleCoordinator : IDisposable
             return false;
         }
 
-        foreach (var target in targets)
-        {
-            var snapshot = Find(snapshots, target);
-
-            if (snapshot is not null && !snapshot.IsEnabled)
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return CountDisabled(snapshots, targets) == 0;
     }
 
     private static AdapterSnapshot? Find(IReadOnlyList<AdapterSnapshot> snapshots, SwitchTarget target)
