@@ -15,9 +15,9 @@ installer.
 classifies them, writes a log, shows a tray icon with one switch command, and
 contains the switching engine: journal, `netsh`, rollback and startup
 reconciliation. The menu command and startup reconciliation call the same
-coordinator. A double click is not wired up, and start at logon is not
-implemented. Never describe planned behaviour in the present tense, in code
-comments, README, `SECURITY.md` or a pull request body.
+coordinator. A double click on the icon sends the same request, and start at
+logon is not implemented. Never describe planned behaviour in the present
+tense, in code comments, README, `SECURITY.md` or a pull request body.
 
 ## Non-negotiable design rules
 

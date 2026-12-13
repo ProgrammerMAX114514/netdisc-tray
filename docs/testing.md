@@ -299,6 +299,26 @@ Expected:
 Recover by enabling the adapters from Device Manager, or with
 `netsh interface set interface name="<connection name>" admin=enabled`.
 
+### TC-16 Double click runs the same request
+
+Steps:
+
+1. Start the application and confirm the menu reads `Disconnect`.
+2. Close the menu, then double click the tray icon.
+3. While the icon is amber, double click it again.
+4. Once the state settles, double click again to reconnect.
+
+Expected:
+
+- Step 2 produces the same sequence as TC-05: amber icon, then red, the journal
+  written, `tray.toggle state=Disconnected outcome=Completed` and one
+  `adapter.command` per adapter.
+- Step 3 adds nothing: no second `adapter.command`, no second `tray.toggle`, no
+  error dialog.
+- Step 4 behaves as TC-07 and leaves the journal deleted.
+- Double clicking while the failure dialog is open does not start a switch behind
+  it.
+
 ## Recovering without the tray
 
 If the tray cannot be used, enable the adapters from an elevated prompt. Use the
