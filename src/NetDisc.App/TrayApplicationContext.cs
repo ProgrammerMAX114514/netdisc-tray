@@ -71,6 +71,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Visible = true,
         };
 
+        // The double click runs the same request as the menu command, through the
+        // same gate. It is a second way to ask, not a second path: a click that
+        // lands while a switch runs is dropped by RunToggleAsync, and the menu
+        // and the icon cannot disagree about what is happening.
+        _icon.DoubleClick += OnToggle;
+
         // The catalog query is started from the first idle callback, not from the
         // constructor: until Application.Run enters the message loop there is no
         // Windows Forms synchronization context to post results back to.
@@ -224,17 +230,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             _log.LogInfo("tray.toggle", ("state", result.State.ToString()), ("outcome", result.Outcome.ToString()));
 
-            try
-            {
-                await RefreshStatusAsync().ConfigureAwait(true);
-            }
-            catch (Exception exception)
-            {
-                // The switch already happened. Failing to repaint the menu must
-                // not be reported as a failed switch.
-                _log.LogError("tray.refresh_failed", exception);
-            }
-
+            // The dialog is shown while _switching is still true on purpose. A
+            // double click on the icon lands on the same handler as the menu
+            // command, and a second request from behind a modal dialog is the
+            // one way a double click could undo what the dialog just reported.
             if (!result.Succeeded)
             {
                 _log.LogWarning("tray.toggle_failed", ("outcome", result.Outcome.ToString()), ("detail", result.Detail));
@@ -248,6 +247,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         finally
         {
             _switching = false;
+        }
+
+        // Repaint after the dialog closes. ApplyState enables the menu item from
+        // _switching, so painting while the flag was still set would leave the
+        // command greyed out for the rest of the session.
+        try
+        {
+            await RefreshStatusAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            // The switch already happened. Failing to repaint the menu must not
+            // be reported as a failed switch.
+            _log.LogError("tray.refresh_failed", exception);
         }
     }
 
@@ -300,6 +313,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             Application.Idle -= OnFirstIdle;
+            _icon.DoubleClick -= OnToggle;
             _icon.Visible = false;
             _icon.Dispose();
             _menu.Dispose();

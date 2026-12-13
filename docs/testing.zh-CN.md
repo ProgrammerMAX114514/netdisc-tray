@@ -239,6 +239,24 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 恢复方式：在设备管理器里启用网卡，或用
 `netsh interface set interface name="<连接名>" admin=enabled`。
 
+### TC-16 双击发出的是同一个请求
+
+步骤：
+
+1. 启动程序，确认菜单项是 `Disconnect`。
+2. 关掉菜单，双击托盘图标。
+3. 图标变成琥珀色时，再双击一次。
+4. 状态稳定后，再双击一次以恢复。
+
+预期：
+
+- 第 2 步产生与 TC-05 相同的序列：图标先琥珀后变红、状态日志写入、日志出现
+  `tray.toggle state=Disconnected outcome=Completed`，每块网卡各一条 `adapter.command`。
+- 第 3 步不产生任何额外动作：没有第二条 `adapter.command`，没有第二个 `tray.toggle`，
+  不弹错误对话框。
+- 第 4 步与 TC-07 一致，结束后状态日志被删除。
+- 失败对话框打开期间双击，不会在对话框背后启动新的切换。
+
 ## 托盘不可用时如何恢复
 
 如果托盘用不了，用提权终端按 `Get-NetAdapter` 显示的连接名逐块启用：

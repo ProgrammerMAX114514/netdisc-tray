@@ -31,6 +31,10 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   otherwise, with busy, disconnected and faulted states, and a dialog that
   describes what happened when a switch fails.
 - Hardware test plan in `docs/testing.md` and `docs/testing.zh-CN.md`.
+- Double click on the tray icon sends the same switch request as the menu
+  command, through the same gate. A request that arrives while one runs is
+  dropped, and the failure dialog is shown before the busy flag clears so a
+  second double click cannot start a switch from behind it.
 
 ### Changed
 

@@ -117,6 +117,12 @@ One command, labelled from the coordinator's state:
 | `Reconnecting` | amber circle, three dots | disabled | `Status: reconnecting` |
 | `Faulted` | grey circle, exclamation | `Reconnect` | `Status: faulted, see the log` |
 
+The menu item and a double click on the icon run the same handler, so the two
+entries cannot ask for different things or disagree about what is happening. A
+request that arrives while another one runs is dropped, and the failure dialog is
+shown before the busy flag is cleared, so a second double click cannot start a
+switch from behind the dialog.
+
 The icon and the state come from the coordinator; the adapter count comes from a
 separate enumeration. When that enumeration fails the status line drops the count
 but keeps the state, so the menu never claims a connectivity the journal
@@ -174,12 +180,12 @@ privileges must not point at a user-writable directory.
 ## Threading
 
 The UI thread owns the notification icon and the menu. Switching runs behind a
-single gate inside the coordinator, so two menu commands, or a menu command and
-startup reconciliation, cannot overlap; a rejected attempt returns `Busy`
-immediately instead of queuing. The menu item is disabled while a switch runs,
-and the busy glyph is applied before the call, because the click has to look
-registered even when `netsh` takes several seconds. State is derived from the
-journal and the observed adapter state, never cached blindly.
+single gate inside the coordinator, so two requests from the menu or the icon, or
+a request and startup reconciliation, cannot overlap; a rejected attempt returns
+`Busy` immediately instead of queuing. The menu item is disabled while a switch
+runs, and the busy glyph is applied before the call, because the click has to
+look registered even when `netsh` takes several seconds. State is derived from
+the journal and the observed adapter state, never cached blindly.
 
 Enumeration and switching run on worker threads. Results reach the controls
 through the Windows Forms synchronization context captured on the first idle

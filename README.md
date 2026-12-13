@@ -27,8 +27,9 @@ addresses, and Wi-Fi must reassociate when it comes back.
 
 The interaction is a right-click menu on the tray icon: one command that reads
 `Disconnect` while the machine is online and `Reconnect` after the tool took it
-offline. A double click is planned but not wired up, because a single stray
-click that takes a machine offline is not a good default.
+offline. A double click on the icon sends the same request through the same path,
+so the two cannot disagree. The double click is the faster way to ask and the
+easier one to trigger by accident; the menu stays the documented way.
 
 ## Status
 
@@ -41,7 +42,7 @@ click that takes a machine offline is not a good default.
 | Switching engine: journal, `netsh`, rollback | implemented |
 | Startup reconciliation of a journal left by an earlier run | implemented |
 | Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
-| Double click to toggle | planned |
+| Double click to toggle | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | planned |
 | Release pipeline and signed tag | planned |
 
@@ -91,8 +92,7 @@ Implemented today:
   SSID, IP address, host name or user name. Classification reasons appear in the
   diagnostic report, not in the log.
 
-Planned, in order: double click to toggle, start with Windows, then the release
-pipeline.
+Planned, in order: start with Windows, then the release pipeline.
 
 ## Requirements
 
