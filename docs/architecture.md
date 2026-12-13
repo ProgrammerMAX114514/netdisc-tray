@@ -133,6 +133,23 @@ The menu item is disabled until the first enumeration finishes, and again while 
 switch runs: a request sent before the adapter list is known would race the query
 it is about to invalidate.
 
+## Following the machine
+
+The tray state is not only the result of the last request. Windows raises
+`NetworkChange.NetworkAddressChanged` for address changes, and the context also
+polls every thirty seconds as a backstop for what the event does not report: a
+driver reset that leaves the address alone, or an event that arrives before the
+device state has settled. Both entries call `RequestRefresh`, which refuses to
+run during a switch and coalesces a burst of address events into one enumeration.
+
+The refresh calls `ToggleCoordinator.Observe`, which is a reconcile and not a
+switch: it compares the journal against the observation and never writes an
+adapter. When every recorded adapter is enabled again or no longer present, the
+journal describes nothing, so it is dropped and the state returns to `Connected`.
+When at least one is still disabled the state is `Disconnected`. `Faulted` is left
+alone: an earlier operation did not finish cleanly, and a poll cannot tell whether
+the machine is fine, so only an explicit request or the next start may clear it.
+
 ## State journal
 
 Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
@@ -179,13 +196,18 @@ privileges must not point at a user-writable directory.
 
 ## Threading
 
-The UI thread owns the notification icon and the menu. Switching runs behind a
-single gate inside the coordinator, so two requests from the menu or the icon, or
-a request and startup reconciliation, cannot overlap; a rejected attempt returns
-`Busy` immediately instead of queuing. The menu item is disabled while a switch
-runs, and the busy glyph is applied before the call, because the click has to
-look registered even when `netsh` takes several seconds. State is derived from
-the journal and the observed adapter state, never cached blindly.
+The UI thread owns the notification icon, the menu and the poll timer. Switching
+runs behind a single gate inside the coordinator, so two requests from the menu or
+the icon, or a request and startup reconciliation, cannot overlap; a rejected
+attempt returns `Busy` immediately instead of queuing. `Observe` takes the same
+gate, so a refresh cannot run against a half-finished switch. The menu item is
+disabled while a switch runs, and the busy glyph is applied before the call,
+because the click has to look registered even when `netsh` takes several seconds.
+State is derived from the journal and the observed adapter state, never cached
+blindly.
+
+A refresh repaints only when the state, the adapter count or the busy flag
+changed, so the thirty second poll does not rewrite the same three controls.
 
 Enumeration and switching run on worker threads. Results reach the controls
 through the Windows Forms synchronization context captured on the first idle

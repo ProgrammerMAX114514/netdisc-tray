@@ -43,6 +43,7 @@ easier one to trigger by accident; the menu stays the documented way.
 | Startup reconciliation of a journal left by an earlier run | implemented |
 | Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
 | Double click to toggle | implemented, not yet verified on hardware |
+| Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
 | Start with Windows through a scheduled task | planned |
 | Release pipeline and signed tag | planned |
 
@@ -58,6 +59,12 @@ When the journal is missing - it can be deleted by hand, or never written if the
 first switch failed before touching anything - the tool changes nothing and says
 so, rather than enabling every disabled adapter on the machine. Enable those from
 Windows settings; the tool does not guess which of them it turned off.
+
+The tray follows the machine rather than only the last request it made. Windows
+reports address changes, and the tool re-reads the adapter state on each one and
+every thirty seconds regardless. An adapter enabled from Device Manager, or a USB
+adapter that was unplugged, drops the journal and turns the icon green again
+without waiting for the next start. That refresh never changes an adapter.
 
 [testing.md](docs/testing.md) lists the cases that need real adapters: the
 disconnect, the reconnect, a process killed while offline, a restart while
@@ -86,6 +93,12 @@ Implemented today:
 - **Rollback when one adapter refuses.** If disabling an adapter fails, the ones
   already disabled in that operation are enabled again and the journal is
   dropped, because it would describe a state that no longer exists.
+- **A tray that follows the machine.** An address change, and a thirty second
+  poll behind it, re-read the adapter state. When every adapter the journal
+  records is enabled again or gone, the record is dropped and the icon returns
+  to connected. The refresh never enables or disables anything, and a state left
+  faulted by an unfinished operation stays faulted until an explicit request or
+  the next start, because a refresh cannot know whether the machine is fine.
 - **A log without personal data.** Timestamps and event names, plus the fields
   each event carries: adapter counts, connection names, the requested state,
   outcomes, exit codes, detail strings and the log folder path. No MAC address,

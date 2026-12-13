@@ -29,8 +29,8 @@ normally follows within 30 days; the advisory is published once a fix ships.
 
 The code in this tree enumerates adapters, classifies them, writes a log, and
 shows a tray icon with one switch command: `Disconnect` while the machine is
-online, `Reconnect` after the tool disabled the adapters. The menu is the only
-way to start a switch; a double click does nothing yet.
+online, `Reconnect` after the tool disabled the adapters. The menu and a double
+click on the icon start the same switch, through the same handler and gate.
 
 Disconnecting writes a state journal, then runs
 `netsh interface set interface name=... admin=disabled` once per included
@@ -44,6 +44,13 @@ the adapters it records. With no journal, neither path enables anything: an
 explicit reconnect reports that it has no record, and a start does not touch the
 machine. Enabling every disabled adapter instead would also undo a disable the
 user made outside this tool, and the tool has no way to tell the two apart.
+
+A background refresh, triggered by network address events and a thirty second
+poll, re-reads the adapter state. It reconciles and never writes an adapter: when
+every adapter the journal records is enabled again or is gone, the record is
+dropped and the state returns to connected, and a missing journal changes
+nothing. The only things that run `netsh` remain the switch command and startup
+reconciliation.
 
 One asymmetry is worth stating plainly: the executable manifest requests
 administrator rights, so the process runs with a high integrity token at all

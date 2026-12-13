@@ -319,6 +319,48 @@ Expected:
 - Double clicking while the failure dialog is open does not start a switch behind
   it.
 
+### TC-17 An adapter enabled outside the tool turns the tray back to connected
+
+Steps:
+
+1. Disconnect as in TC-05 and confirm in `Get-NetAdapter` that the adapters are
+   disabled.
+2. Enable one of them from Device Manager. Do not touch the tray.
+3. Wait up to thirty seconds.
+
+Expected:
+
+- If more than one adapter was disabled, the icon stays red and the journal stays
+  on disk: the record still describes the machine, because one target is still
+  disabled.
+- Once the last recorded adapter is enabled, the icon turns green and the menu
+  reads `Disconnect` without a restart.
+- `state.json` is gone, and the log gains
+  `toggle.observed_restored adapters=N`.
+- No `adapter.command` line is written for the refresh: it reads the device state
+  and never runs `netsh`.
+
+Record: how long the change took to appear, and whether it arrived after the
+address event or only on the thirty second poll.
+
+### TC-18 A refresh never enables anything
+
+Steps:
+
+1. Disconnect as in TC-05 and confirm the adapters are disabled.
+2. With the tray still running, delete `state.json` by hand.
+3. Wait up to thirty seconds.
+
+Expected:
+
+- The icon stays red and the menu keeps reading `Reconnect`. A missing journal is
+  not evidence of anything, so the refresh leaves the state as it was.
+- No `adapter.command` is written and no adapter becomes enabled.
+- Reconnect now reports `JournalMissing` as in TC-15: the explicit path and the
+  refresh agree that the tool does not guess.
+
+Record: the icon state, and whether any `adapter.command` line appeared.
+
 ## Recovering without the tray
 
 If the tray cannot be used, enable the adapters from an elevated prompt. Use the

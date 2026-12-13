@@ -35,6 +35,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   command, through the same gate. A request that arrives while one runs is
   dropped, and the failure dialog is shown before the busy flag clears so a
   second double click cannot start a switch from behind it.
+- The tray follows the machine: an address change and a thirty second poll
+  reconcile the state against the device state, so an adapter enabled outside
+  the tool, or a USB adapter that was unplugged, drops the journal and returns
+  the icon to connected without a restart. The reconcile never writes an
+  adapter, and a faulted state is left for an explicit request or the next
+  start.
 
 ### Changed
 
