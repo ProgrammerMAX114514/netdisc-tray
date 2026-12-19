@@ -50,7 +50,7 @@ body:
     attributes:
       label: Where
       description: Section heading, line number or a link to the paragraph.
-      placeholder: README.md, "How it works", third paragraph
+      placeholder: README.md, "Behaviour", third bullet
     validations:
       required: true
 
