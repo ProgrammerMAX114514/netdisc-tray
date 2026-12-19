@@ -10,8 +10,12 @@
     <IsPackable>false</IsPackable>
     <!-- Required by the LibraryImport source generator for DestroyIcon. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <PublishSingleFile>false</PublishSingleFile>
-    <RuntimeIdentifier Condition="'$(PublishSingleFile)' == 'true'">win-x64</RuntimeIdentifier>
+    <!-- Framework-dependent single file: the target machine supplies the .NET 10
+         Desktop Runtime, so the artifact is the application only. Use
+         -p:SelfContained=true for a build that needs no runtime installed. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
   <ItemGroup>

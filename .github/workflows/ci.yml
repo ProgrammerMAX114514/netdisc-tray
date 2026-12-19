@@ -62,9 +62,8 @@ jobs:
 
       - name: Publish single file
         run: >
-          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64
-          --self-contained true -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
+          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release
+          -o artifacts/publish
 
       - name: Smoke test (read-only selftest)
         run: >
