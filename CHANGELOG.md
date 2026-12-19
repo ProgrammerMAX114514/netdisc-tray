@@ -41,6 +41,14 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   the icon to connected without a restart. The reconcile never writes an
   adapter, and a faulted state is left for an explicit request or the next
   start.
+- Enabling an adapter falls back to `pnputil /enable-device` against the device
+  node when `netsh` rejects the command or the state does not change, verified
+  through WMI `NetEnabled` like any other switch.
+- `NetDiscTray.exe --force-enable-all` enables every disabled adapter the
+  classifier includes, clears the journal once all are verified enabled, and
+  exits 0 on success. It requires the tray to be exited first.
+- The Exit command is disabled while a switch runs and the handler refuses a
+  queued click, so the process cannot be closed halfway through an operation.
 
 ### Changed
 

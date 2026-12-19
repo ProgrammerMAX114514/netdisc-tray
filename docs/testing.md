@@ -23,10 +23,17 @@ modified: no firewall rule, no DNS setting, no route entry.
 
 Reconnecting enables the adapters recorded in the journal and then deletes it.
 
+Enabling an adapter runs netsh first. If netsh rejects the command, or the state
+does not change within the observation window, the switcher runs
+`pnputil /enable-device <pnp device id>` against the device node and re-reads the
+state.
+
 ## Order of the cases
 
 Cases TC-01 to TC-04 are read-only and can run in any order. TC-05 takes the
-machine offline; TC-06 to TC-09 depend on it. Run TC-05 only from a local
+machine offline; TC-06 to TC-09, TC-15, TC-17, TC-18 and TC-19 depend on it, so
+run them after it and before reconnecting. TC-20 starts with at least one
+disabled physical adapter and the tray exited. Run TC-05 only from a local
 console, or on a machine whose loss of connectivity you can tolerate.
 
 ## Cases
@@ -360,6 +367,53 @@ Expected:
   refresh agree that the tool does not guess.
 
 Record: the icon state, and whether any `adapter.command` line appeared.
+
+### TC-19 Exit is unavailable while a switch runs
+
+Steps:
+
+1. With the machine connected, right click the tray icon and confirm `Exit` is
+   enabled.
+2. Close the menu, click `Disconnect`, and while the icon is amber open the
+   menu again.
+3. Wait until the state settles, then open the menu again.
+
+Expected:
+
+- Step 2: `Exit` is greyed out while the switch runs.
+- Step 3: `Exit` is enabled again, whether the switch succeeded or opened the
+  failure dialog.
+- The log has no `app.exit_blocked` line unless a click was already queued when
+  the switch started.
+
+Record: whether `Exit` reappeared enabled after a successful switch and after a
+failed one.
+
+### TC-20 Force reset enables every disabled physical adapter
+
+Steps:
+
+1. Start with at least one physical adapter disabled, for example after TC-05.
+2. Exit the tray from the menu.
+3. From an elevated prompt run `NetDiscTray.exe --force-enable-all`.
+4. Check `%ERRORLEVEL%`, then start the tray again.
+
+Expected:
+
+- Exit code 0 when every disabled included adapter was verified enabled, 1
+  otherwise.
+- `Get-NetAdapter -Physical` shows the adapters enabled; excluded virtual
+  adapters keep their state.
+- `state.json` is removed and the tray starts `Status: connected (N adapters)`.
+- The log has `toggle.force_enable_started`, `toggle.force_enabled` and
+  `app.force_enable_all state=Connected outcome=Completed`.
+- Where `netsh` rejected the enable, the log shows `adapter.enable_fallback`,
+  `adapter.fallback_command` and then `adapter.switched`.
+- Running it while the tray is still open shows a message that the tray must be
+  exited first, exits 1, and logs `app.already_running`.
+
+Record: exit code, the adapter states before and after, and whether
+`adapter.enable_fallback` appeared.
 
 ## Recovering without the tray
 

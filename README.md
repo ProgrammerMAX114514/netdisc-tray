@@ -39,8 +39,9 @@ easier one to trigger by accident; the menu stays the documented way.
 | Adapter classification (physical vs virtual) | implemented |
 | Read-only diagnostics (`tools/NetDisc.Selftest`) | implemented |
 | Command line: `--status`, `--plan`, `--list-adapters` | implemented, in the selftest tool |
-| Switching engine: journal, `netsh`, rollback | implemented |
+| Switching engine: journal, `netsh`, `pnputil` fallback, rollback | implemented |
 | Startup reconciliation of a journal left by an earlier run | implemented |
+| Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
 | Double click to toggle | implemented, not yet verified on hardware |
 | Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
@@ -59,6 +60,15 @@ When the journal is missing - it can be deleted by hand, or never written if the
 first switch failed before touching anything - the tool changes nothing and says
 so, rather than enabling every disabled adapter on the machine. Enable those from
 Windows settings; the tool does not guess which of them it turned off.
+
+An enable that `netsh` rejects falls back to `pnputil /enable-device`, because a
+disabled device can drop out of the network stack and make `netsh` answer that
+the connection does not exist. For the case normal recovery cannot reach - a
+missing journal, or an adapter the tool never recorded - exit the tray and run
+`NetDiscTray.exe --force-enable-all` from an elevated prompt: it enables every
+disabled physical adapter, clears the journal once all are verified, and exits
+with code 0 when it succeeded. The Exit command is unavailable while a switch
+runs, so the process cannot be closed halfway through an operation.
 
 The tray follows the machine rather than only the last request it made. Windows
 reports address changes, and the tool re-reads the adapter state on each one and
@@ -93,6 +103,12 @@ Implemented today:
 - **Rollback when one adapter refuses.** If disabling an adapter fails, the ones
   already disabled in that operation are enabled again and the journal is
   dropped, because it would describe a state that no longer exists.
+- **Recovery that reaches a disabled device.** An enable that `netsh` rejects
+  falls back to `pnputil /enable-device` against the device node, and its result
+  is verified through WMI `NetEnabled` like any other switch. An explicit
+  `--force-enable-all` enables every disabled physical adapter and clears the
+  journal once all of them are confirmed; it is the way out when the journal is
+  lost. The Exit command is disabled while a switch runs.
 - **A tray that follows the machine.** An address change, and a thirty second
   poll behind it, re-read the adapter state. When every adapter the journal
   records is enabled again or gone, the record is dropped and the icon returns
@@ -109,7 +125,8 @@ Planned, in order: start with Windows, then the release pipeline.
 
 ## Requirements
 
-- Windows 10 or Windows 11, x64.
+- Windows 10 (version 2004 or later) or Windows 11, x64. The `pnputil` enable
+  fallback needs Windows 10 version 2004.
 - Administrator rights to run the tray application. Classification and the
   selftest run without elevation.
 - .NET SDK 10.0.401 to build. The published build will be self-contained; no

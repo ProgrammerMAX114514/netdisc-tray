@@ -16,9 +16,12 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 恢复则是启用状态日志里记录的网卡，然后删除该文件。
 
+启用一块网卡时先执行 netsh。被 netsh 拒绝，或观察窗内状态未变，切换器会改用
+`pnputil /enable-device <PnP 设备 ID>` 针对设备节点重试，并重新读取设备状态。
+
 ## 用例顺序
 
-TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线，TC-06 到 TC-09 都依赖它。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
 
 ## 用例
 
@@ -291,6 +294,45 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
   工具不猜。
 
 记录：图标状态，以及是否出现过 `adapter.command`。
+
+### TC-19 切换进行中无法退出
+
+步骤：
+
+1. 机器在线时右键托盘图标，确认 `Exit` 可用。
+2. 关掉菜单，点 `Disconnect`，图标变琥珀色时再次打开菜单。
+3. 等状态稳定后再打开一次菜单。
+
+预期：
+
+- 第 2 步：切换进行中 `Exit` 是灰的。
+- 第 3 步：无论切换成功还是弹出失败对话框，`Exit` 都恢复可用。
+- 除非切换开始时已有排队的点击，日志不应出现 `app.exit_blocked`。
+
+记录：成功切换与失败切换之后 `Exit` 是否都恢复可用。
+
+### TC-20 强制重置启用全部已禁用的物理网卡
+
+步骤：
+
+1. 从至少一块物理网卡已被禁用的状态开始，例如执行 TC-05 之后。
+2. 从菜单退出托盘。
+3. 在提权终端执行 `NetDiscTray.exe --force-enable-all`。
+4. 查看 `%ERRORLEVEL%`，然后重新启动托盘。
+
+预期：
+
+- 全部已禁用的入选网卡都复核为已启用时退出码 0，否则为 1。
+- `Get-NetAdapter -Physical` 显示网卡已启用；被排除的虚拟网卡保持原状态。
+- `state.json` 被删除，托盘启动后显示 `Status: connected (N adapters)`。
+- 日志出现 `toggle.force_enable_started`、`toggle.force_enabled` 与
+  `app.force_enable_all state=Connected outcome=Completed`。
+- 若 `netsh` 拒绝了启用命令，日志依次出现 `adapter.enable_fallback`、
+  `adapter.fallback_command` 与 `adapter.switched`。
+- 托盘仍在运行时执行，会弹出提示要求先退出托盘，退出码 1，并记录
+  `app.already_running`。
+
+记录：退出码、执行前后网卡状态，以及是否出现过 `adapter.enable_fallback`。
 
 ## 托盘不可用时如何恢复
 
