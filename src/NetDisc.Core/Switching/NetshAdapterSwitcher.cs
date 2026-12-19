@@ -12,7 +12,8 @@ namespace NetDisc.Core.Switching;
 
 /// <summary>
 /// Switches adapters with <c>netsh interface set interface name=... admin=...</c>
-/// and verifies the outcome by reading the device state again.
+/// and verifies the outcome by reading the device state again. An enable that
+/// netsh rejects or does not achieve falls back to <c>pnputil /enable-device</c>.
 /// </summary>
 /// <remarks>
 /// The exit code is not treated as the result. A command can report success while
@@ -23,6 +24,7 @@ namespace NetDisc.Core.Switching;
 public sealed class NetshAdapterSwitcher : IAdapterSwitcher
 {
     private const string NetshExecutable = "netsh.exe";
+    private const string PnpUtilExecutable = "pnputil.exe";
     private const int MaxDetailLength = 200;
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
@@ -71,6 +73,36 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
                 "connection name is empty or contains a control character or a quote");
         }
 
+        var netsh = await RunNetshAsync(target, connectionName, enabled, cancellationToken).ConfigureAwait(false);
+
+        if (netsh.Succeeded || !enabled || string.IsNullOrWhiteSpace(target.PnpDeviceId))
+        {
+            return netsh;
+        }
+
+        // netsh addresses the connection as it appears in the network stack.
+        // When a device has been disabled, the connection can disappear and
+        // netsh answers that it does not exist, so the enable never reaches
+        // the adapter. pnputil /enable-device acts on the device node instead
+        // and works for a disabled device. Only an enable has this fallback:
+        // an adapter that cannot be disabled stays as it is, and the journal
+        // record of it is still accurate.
+        _log.LogWarning(
+            "adapter.enable_fallback",
+            ("name", connectionName),
+            ("outcome", netsh.Outcome.ToString()));
+
+        var fallback = await EnableWithPnpUtilAsync(target, target.PnpDeviceId, cancellationToken).ConfigureAwait(false);
+
+        return fallback.Succeeded ? fallback : netsh;
+    }
+
+    private async Task<SwitchResult> RunNetshAsync(
+        SwitchTarget target,
+        string connectionName,
+        bool enabled,
+        CancellationToken cancellationToken)
+    {
         var arguments = new[]
         {
             "interface",
@@ -120,6 +152,57 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
         }
 
         _log.LogInfo("adapter.switched", ("name", connectionName), ("enabled", enabled));
+        return new SwitchResult(SwitchOutcome.Succeeded, result.ExitCode, null);
+    }
+
+    private async Task<SwitchResult> EnableWithPnpUtilAsync(
+        SwitchTarget target,
+        string pnpDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var connectionName = target.ConnectionName;
+        var arguments = new[] { "/enable-device", pnpDeviceId };
+
+        _log.LogInfo("adapter.fallback_command", ("name", connectionName));
+
+        ProcessResult result;
+
+        try
+        {
+            result = await _runner
+                .RunAsync(PnpUtilExecutable, arguments, CommandTimeout, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Win32Exception exception)
+        {
+            _log.LogError("adapter.fallback_failed", exception, ("name", connectionName));
+            return new SwitchResult(SwitchOutcome.CommandFailed, null, exception.GetType().Name);
+        }
+
+        if (result.TimedOut)
+        {
+            _log.LogWarning("adapter.fallback_timeout", ("name", connectionName));
+            return new SwitchResult(SwitchOutcome.TimedOut, null, null);
+        }
+
+        if (result.ExitCode != 0)
+        {
+            var detail = FirstLine(result.StandardOutput, result.StandardError);
+            _log.LogWarning(
+                "adapter.fallback_rejected",
+                ("name", connectionName),
+                ("exit", result.ExitCode),
+                ("detail", detail));
+            return new SwitchResult(SwitchOutcome.CommandFailed, result.ExitCode, detail);
+        }
+
+        if (!await WaitForStateAsync(target, enabled: true, cancellationToken).ConfigureAwait(false))
+        {
+            _log.LogWarning("adapter.fallback_state_not_observed", ("name", connectionName));
+            return new SwitchResult(SwitchOutcome.StateNotObserved, result.ExitCode, null);
+        }
+
+        _log.LogInfo("adapter.switched", ("name", connectionName), ("enabled", true));
         return new SwitchResult(SwitchOutcome.Succeeded, result.ExitCode, null);
     }
 

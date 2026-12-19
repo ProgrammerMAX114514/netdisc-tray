@@ -479,6 +479,141 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
+    public async Task ForceEnableAllEnablesEveryDisabledIncludedAdapterAndClearsTheJournal()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var ours = catalog.Add("Ethernet", enabled: false);
+        var userDisabled = catalog.Add("Wi-Fi", enabled: false);
+        var virtualAdapter = catalog.Add("vEthernet", enabled: false);
+        virtualAdapter.Classification = AdapterClassification.Exclude(ExclusionReason.VirtualDescription);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-18T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(ours.PnpDeviceId, ours.InterfaceId, ours.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.Equal(ToggleState.Connected, coordinator.State);
+        Assert.True(ours.Enabled);
+        Assert.True(userDisabled.Enabled);
+        Assert.False(virtualAdapter.Enabled);
+        Assert.False(journal.Exists);
+        Assert.Equal(2, switcher.Calls.Count);
+        Assert.All(switcher.Calls, call => Assert.True(call.Enabled));
+        Assert.True(log.Contains("toggle.force_enabled"));
+    }
+
+    [Fact]
+    public async Task ForceEnableAllWithoutDisabledAdaptersClearsTheJournal()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-18T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(adapter.PnpDeviceId, adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.NothingToDo, result.Outcome);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.False(journal.Exists);
+        Assert.Empty(switcher.Calls);
+    }
+
+    [Fact]
+    public async Task ForceEnableAllKeepsTheJournalWhenAnAdapterStillRefuses()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var first = catalog.Add("A", enabled: false, pnpDeviceId: @"PCI\VEN_AAAA&DEV_0001");
+        var second = catalog.Add("B", enabled: false, pnpDeviceId: @"PCI\VEN_BBBB&DEV_0002");
+        var switcher = new FakeSwitcher(catalog)
+        {
+            Behaviour = (target, enabled) => target.ConnectionName == "A" ? Rejected : Success,
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-18T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(first.PnpDeviceId, first.InterfaceId, first.ConnectionName, WasEnabled: true),
+                    new JournalEntry(second.PnpDeviceId, second.InterfaceId, second.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, coordinator.State);
+        Assert.False(first.Enabled);
+        Assert.True(second.Enabled);
+        Assert.True(journal.Exists);
+        Assert.Equal(2, switcher.Calls.Count);
+    }
+
+    [Fact]
+    public async Task ForceEnableAllKeepsAJournalEntryTheClassifierNoLongerIncludes()
+    {
+        // A journal entry whose adapter the classifier no longer includes is
+        // not among the enabled targets. The journal must not be cleared on the
+        // strength of the other adapters: the recorded one is still disabled.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var recorded = catalog.Add("Ethernet", enabled: false);
+        recorded.Classification = AdapterClassification.Exclude(ExclusionReason.VirtualDescription);
+        var included = catalog.Add("Wi-Fi", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-18T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(recorded.PnpDeviceId, recorded.InterfaceId, recorded.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, coordinator.State);
+        Assert.False(recorded.Enabled);
+        Assert.True(included.Enabled);
+        Assert.True(journal.Exists);
+        Assert.Single(switcher.Calls);
+        Assert.True(log.Contains("toggle.force_enable_recorded_still_disabled"));
+    }
+
+    [Fact]
     public async Task StartupRecoveryTouchesNothingWhenNoJournalExists()
     {
         using var directory = new TemporaryDirectory();

@@ -49,6 +49,9 @@ internal static class Strings
 
     public const string AlreadyRunning = "NetDisc Tray is already running.";
 
+    public const string ForceEnableAllNeedsExit =
+        "NetDisc Tray is already running. Exit it from the tray menu, then run --force-enable-all again.";
+
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
     public static string StatusConnected(int adapters) =>
@@ -72,7 +75,7 @@ internal static class Strings
             ToggleOutcome.RolledBack =>
                 "The switch did not finish. The adapters that had already changed were restored, so the machine is back in the state it was in before the request.",
             ToggleOutcome.PartialFailure =>
-                "The switch did not finish and at least one adapter kept its new state. Reconnect from the menu, or enable the adapter from Windows settings. The next start also reconciles the state journal.",
+                "The switch did not finish and at least one adapter kept its new state. Reconnect from the menu. If that fails, exit the tray and run NetDiscTray.exe --force-enable-all from an elevated prompt, or enable the adapter from Windows settings. The next start also reconciles the state journal.",
             ToggleOutcome.JournalWriteFailed =>
                 "The state journal could not be written, so no adapter was changed. The machine is still in the state it was in before the request.",
             ToggleOutcome.JournalMissing =>

@@ -40,6 +40,10 @@ internal static class Program
             args,
             argument => string.Equals(argument, "--autostart", StringComparison.OrdinalIgnoreCase));
 
+        var forceEnableAll = Array.Exists(
+            args,
+            argument => string.Equals(argument, "--force-enable-all", StringComparison.OrdinalIgnoreCase));
+
         try
         {
             using var guard = new SingleInstanceGuard(MutexName);
@@ -47,7 +51,16 @@ internal static class Program
             if (!guard.IsFirstInstance)
             {
                 log.LogInfo("app.already_running");
-                if (!silent)
+
+                if (forceEnableAll)
+                {
+                    MessageBox.Show(
+                        Strings.ForceEnableAllNeedsExit,
+                        Strings.AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                else if (!silent)
                 {
                     MessageBox.Show(
                         Strings.AlreadyRunning,
@@ -65,6 +78,27 @@ internal static class Program
             var journal = new StateJournal(AppPaths.StateFile, log);
             var switcher = new NetshAdapterSwitcher(new ProcessRunner(), catalog, log);
 
+            // The coordinator outlives reconciliation: the tray menu calls the
+            // same instance, so a click and a startup recovery can never run at
+            // the same time.
+            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+            // Explicit escape hatch: enable every disabled physical adapter and
+            // clear the journal, then exit without showing a tray. The exit code
+            // tells the caller whether every adapter was verified enabled.
+            if (forceEnableAll)
+            {
+                var forced = coordinator.ForceEnableAllAsync().GetAwaiter().GetResult();
+
+                log.LogInfo(
+                    "app.force_enable_all",
+                    ("state", forced.State.ToString()),
+                    ("outcome", forced.Outcome.ToString()),
+                    ("detail", forced.Detail));
+
+                return forced.Succeeded ? 0 : 1;
+            }
+
             // Reconciliation runs before the icon appears. A journal left behind
             // by an earlier run describes an operation this tool started and did
             // not finish, and the tray must not claim a state the adapters are
@@ -72,12 +106,6 @@ internal static class Program
             // context exists until Application.Run, and the engine awaits with
             // ConfigureAwait(false) throughout. Nothing is touched when no
             // journal exists.
-            //
-            // The coordinator outlives reconciliation: the tray menu calls the
-            // same instance, so a click and a startup recovery can never run at
-            // the same time.
-            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
-
             var recovery = coordinator.RecoverOnStartupAsync().GetAwaiter().GetResult();
 
             if (recovery.Outcome != ToggleOutcome.NothingToDo)
