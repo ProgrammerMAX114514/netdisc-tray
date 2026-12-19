@@ -49,6 +49,11 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   exits 0 on success. It requires the tray to be exited first.
 - The Exit command is disabled while a switch runs and the handler refuses a
   queued click, so the process cannot be closed halfway through an operation.
+- Disconnecting is refused inside a Remote Desktop session (`RemoteSessionBlocked`,
+  log event `toggle.remote_session_blocked`): nothing is written or touched.
+  Reconnect, startup recovery and `--force-enable-all` are always allowed, and
+  `--allow-remote` lifts the refusal explicitly. The check reads the Windows
+  session flag, so a third-party remote control tool is not detected.
 
 ### Changed
 

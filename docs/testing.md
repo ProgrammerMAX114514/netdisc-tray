@@ -33,8 +33,10 @@ state.
 Cases TC-01 to TC-04 are read-only and can run in any order. TC-05 takes the
 machine offline; TC-06 to TC-09, TC-15, TC-17, TC-18 and TC-19 depend on it, so
 run them after it and before reconnecting. TC-20 starts with at least one
-disabled physical adapter and the tray exited. Run TC-05 only from a local
-console, or on a machine whose loss of connectivity you can tolerate.
+disabled physical adapter and the tray exited. TC-21 requires starting the tray
+inside a Remote Desktop session and does not take the machine offline. Run TC-05
+only from a local console, or on a machine whose loss of connectivity you can
+tolerate.
 
 ## Cases
 
@@ -414,6 +416,31 @@ Expected:
 
 Record: exit code, the adapter states before and after, and whether
 `adapter.enable_fallback` appeared.
+
+### TC-21 Disconnect is refused inside a Remote Desktop session
+
+Steps:
+
+1. Connect to the machine over Remote Desktop and sign in.
+2. Start the tray inside the session and confirm `Status: connected`.
+3. Click `Disconnect` (or double click the icon).
+4. Exit the tray and start `NetDiscTray.exe --allow-remote`, then continue only
+   if you want to verify the override.
+
+Expected:
+
+- Step 3: a dialog explains that disconnect is disabled inside a Remote Desktop
+  session and that nothing was changed; the icon stays green and the menu still
+  reads `Disconnect`.
+- `Get-NetAdapter -Physical` is unchanged, no `adapter.command` line appears and
+  `state.json` is not created.
+- The log has `toggle.remote_session_blocked` and the `app.start` line carries
+  `remote_session=True allow_remote=False`.
+- After restarting with `--allow-remote`, `app.start` carries
+  `remote_session=True allow_remote=True` and a disconnect proceeds.
+
+Record: the outcome shown in the dialog, whether any adapter changed, and the
+`app.start` fields.
 
 ## Recovering without the tray
 

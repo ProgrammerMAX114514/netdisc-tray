@@ -62,6 +62,12 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 
 1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。
 2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线。
+   在此之前，断网会先检查会话：远程桌面会话中请求返回 `RemoteSessionBlocked`、记
+   `toggle.remote_session_blocked`，状态与所有网卡原样不动——禁用网卡会切断本该用来
+   恢复它们的会话。检测通过 `ISessionProbe` 读取 `GetSystemMetrics(SM_REMOTESESSION)`，
+   只覆盖 Windows 的控制台与远程桌面之分，驱动控制台会话的第三方远控工具检测不到。
+   `--allow-remote` 显式解除该拒绝。恢复、启动对账与强制启用从不查询它，因为它们是在
+   恢复连通性。
 3. 逐卡处理：先按 PnP 设备 ID 重新解析（失败则退到接口 ID），再以参数数组执行
    `netsh interface set interface name=<名称> admin=disabled|enabled`。命令超时 20 秒，
    随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。启用被 `netsh` 拒绝、或

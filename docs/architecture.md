@@ -73,6 +73,15 @@ adapter the tool disabled itself.
 2. Write the state journal and flush it to disk before touching any adapter. A
    journal that cannot be written stops the operation while the machine is still
    online.
+   Before that, a disconnect checks the session: inside a Remote Desktop session
+   the request returns `RemoteSessionBlocked`, logs `toggle.remote_session_blocked`
+   and leaves the state and every adapter untouched, because disabling the
+   adapters would drop the session that would have to restore them. The check
+   reads `GetSystemMetrics(SM_REMOTESESSION)` through `ISessionProbe`; it covers
+   the Windows console and Remote Desktop split only, so a third-party remote
+   control tool driving the console session is not detected. `--allow-remote`
+   lifts the refusal explicitly. Reconnect, startup recovery and the forced
+   enable never consult it, because they restore connectivity.
 3. For each adapter: resolve it again by PnP device id, falling back to the
    interface id, then run `netsh interface set interface name=<name>
    admin=disabled|enabled` with an argument list rather than a command string.
