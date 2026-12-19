@@ -36,9 +36,11 @@ same request through the same path.
 | Tray host, single instance guard, rolling log | implemented |
 | Adapter classification (physical vs virtual) | implemented |
 | Read-only diagnostics (`tools/NetDisc.Selftest`) | implemented |
+| Command line: `--status`, `--plan`, `--list-adapters` | implemented, in the selftest tool |
 | Switching engine: journal, `netsh`, `pnputil` fallback, rollback | implemented |
 | Startup reconciliation of a journal from an earlier run | implemented |
-| Tray menu switch and double click | implemented; one adapter verified on hardware |
+| Tray menu switch with busy and error states | implemented; one adapter verified on hardware, full matrix pending |
+| Double click to toggle | implemented, not yet verified on hardware |
 | Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
 | Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
