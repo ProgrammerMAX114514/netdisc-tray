@@ -45,6 +45,9 @@ public enum ToggleOutcome
     /// <summary>The operation failed and at least one adapter kept the new state.</summary>
     PartialFailure,
 
+    /// <summary>Disconnect was refused because the process runs in a remote session.</summary>
+    RemoteSessionBlocked,
+
     /// <summary>Enumeration or another step failed unexpectedly.</summary>
     UnexpectedFailure,
 }
