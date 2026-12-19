@@ -80,6 +80,8 @@ internal static class Strings
                 "The state journal could not be written, so no adapter was changed. The machine is still in the state it was in before the request.",
             ToggleOutcome.JournalMissing =>
                 "There is no record of an earlier disconnect, so nothing was changed. The adapters may have been disabled outside this tool; enable them from Windows settings, or restart the application if a journal was left behind.",
+            ToggleOutcome.RemoteSessionBlocked =>
+                "Disconnect is disabled inside a Remote Desktop session, because it would end the session you are using. Nothing was changed. To allow it, exit the tray and start NetDiscTray.exe --allow-remote from an elevated prompt.",
             _ =>
                 "The switch failed unexpectedly. The log folder has the details.",
         };

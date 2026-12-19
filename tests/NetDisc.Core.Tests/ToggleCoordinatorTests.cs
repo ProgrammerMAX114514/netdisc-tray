@@ -659,4 +659,121 @@ public sealed class ToggleCoordinatorTests
         Assert.True(adapter.Enabled);
         Assert.False(journal.Exists);
     }
+
+    [Fact]
+    public async Task DisconnectIsBlockedInsideARemoteSession()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        var probe = new RemoteProbe { IsRemoteSession = true };
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, probe);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.RemoteSessionBlocked, result.Outcome);
+        Assert.Equal(ToggleState.Connected, coordinator.State);
+        Assert.True(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+        Assert.True(log.Contains("toggle.remote_session_blocked"));
+    }
+
+    [Fact]
+    public async Task ToggleInsideARemoteSessionIsBlockedWhenConnected()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        var probe = new RemoteProbe { IsRemoteSession = true };
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, probe);
+
+        var result = await coordinator.ToggleAsync();
+
+        Assert.Equal(ToggleOutcome.RemoteSessionBlocked, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+    }
+
+    [Fact]
+    public async Task ReconnectIsAllowedInsideARemoteSession()
+    {
+        // Restoring connectivity is what a remote user needs; the refusal is
+        // only for the step that would drop the session.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        var probe = new RemoteProbe { IsRemoteSession = true };
+
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-19T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(adapter.PnpDeviceId, adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, probe);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.False(journal.Exists);
+    }
+
+    [Fact]
+    public async Task AllowRemoteSessionPermitsDisconnect()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        var probe = new RemoteProbe { IsRemoteSession = true };
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, probe, allowRemoteSession: true);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task ForceEnableAllIsAllowedInsideARemoteSession()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        var probe = new RemoteProbe { IsRemoteSession = true };
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, probe);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.True(adapter.Enabled);
+    }
+
+    private sealed class RemoteProbe : ISessionProbe
+    {
+        public bool IsRemoteSession { get; set; }
+    }
 }

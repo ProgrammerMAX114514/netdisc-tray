@@ -42,6 +42,7 @@ easier one to trigger by accident; the menu stays the documented way.
 | Switching engine: journal, `netsh`, `pnputil` fallback, rollback | implemented |
 | Startup reconciliation of a journal left by an earlier run | implemented |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
+| Refusal to disconnect inside a Remote Desktop session | implemented, not yet verified on hardware |
 | Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
 | Double click to toggle | implemented, not yet verified on hardware |
 | Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
@@ -69,6 +70,14 @@ missing journal, or an adapter the tool never recorded - exit the tray and run
 disabled physical adapter, clears the journal once all are verified, and exits
 with code 0 when it succeeded. The Exit command is unavailable while a switch
 runs, so the process cannot be closed halfway through an operation.
+
+Disconnecting is refused inside a Remote Desktop session, because it would end
+the session that would have to bring the machine back. The tray shows a dialog
+and logs `toggle.remote_session_blocked`; nothing changes. Reconnect, startup
+recovery and `--force-enable-all` are never refused. To allow a disconnect from
+a remote session, exit the tray and start `NetDiscTray.exe --allow-remote`. The
+check reads the Windows session flag, so a third-party remote control tool
+driving the console session is not detected.
 
 The tray follows the machine rather than only the last request it made. Windows
 reports address changes, and the tool re-reads the adapter state on each one and
@@ -109,6 +118,10 @@ Implemented today:
   `--force-enable-all` enables every disabled physical adapter and clears the
   journal once all of them are confirmed; it is the way out when the journal is
   lost. The Exit command is disabled while a switch runs.
+- **No disconnect from a remote session by accident.** Inside a Remote Desktop
+  session `Disconnect` is refused before anything is touched, because it would
+  cut the session being used to fix the machine. Restoring connectivity is
+  always allowed; `--allow-remote` is the explicit override.
 - **A tray that follows the machine.** An address change, and a thirty second
   poll behind it, re-read the adapter state. When every adapter the journal
   records is enabled again or gone, the record is dropped and the icon returns
@@ -227,9 +240,10 @@ privately through the Security tab, never in a public issue. The executable
 requests administrator rights, and the tray menu uses that elevation to disable
 adapters; the state journal is written first and a failed switch is rolled back.
 
-The safeguards that are still missing - refusal to run inside a Remote Desktop
-session, and a path-checked logon task - are listed in `SECURITY.md` and take
-effect only when the change that implements them is merged. There is no telemetry
+Disconnecting is refused inside a Remote Desktop session unless the tray was
+started with `--allow-remote`; the check reads the Windows session flag, so a
+third-party remote control tool is not detected. The logon task with its
+path check is still missing and listed in `SECURITY.md`. There is no telemetry
 and no auto-update.
 
 Antivirus software may flag a build. One false positive is already recorded:

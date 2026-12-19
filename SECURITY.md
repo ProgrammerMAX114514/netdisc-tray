@@ -42,6 +42,19 @@ is rejected or the state does not change, the switcher falls back to
 `pnputil /enable-device <pnp device id>` and re-reads the device state. The Exit
 command is disabled while a switch runs.
 
+Disconnecting is refused inside a Remote Desktop session. The session flag is
+read through `GetSystemMetrics(SM_REMOTESESSION)` before the journal is written
+and before any adapter is touched: the request returns `RemoteSessionBlocked`,
+logs `toggle.remote_session_blocked`, and leaves the state and adapters exactly
+as they were, because disconnecting a remote machine would end the session used
+to fix it. Reconnect, startup reconciliation and `--force-enable-all` are never
+refused, because they restore connectivity. The override is explicit: starting
+the tray with `--allow-remote` lifts the refusal, and the start entry in the
+log records both the session flag and whether the override was given. Detection
+covers the Windows console and Remote Desktop split only; a third-party remote
+control tool that drives the console session is not detected, and that
+limitation is stated in `README.md` as well.
+
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an
 explicit reconnect reports that it has no record, and a start does not touch the
@@ -81,8 +94,6 @@ The following are design commitments that are not in the tree. A reader must not
 rely on them until the change that implements them is merged. The status table in
 `README.md` tracks the same list.
 
-- Refusal to run inside a Remote Desktop session unless explicitly allowed,
-  because disconnecting the machine would drop the session being used to fix it.
 - A logon task with highest privileges that validates its executable path
   against user-writable locations before registering.
 

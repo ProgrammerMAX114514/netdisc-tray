@@ -37,22 +37,42 @@ public sealed class ToggleCoordinator : IDisposable
     private readonly IAdapterSwitcher _switcher;
     private readonly StateJournal _journal;
     private readonly IAppLog _log;
+    private readonly ISessionProbe? _sessionProbe;
+    private readonly bool _allowRemoteSession;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
 
     private ToggleState _state = ToggleState.Connected;
 
     /// <summary>Creates a coordinator.</summary>
+    /// <param name="catalog">Adapter source.</param>
+    /// <param name="switcher">Adapter switcher.</param>
+    /// <param name="journal">State journal.</param>
+    /// <param name="log">Application log.</param>
+    /// <param name="sessionProbe">
+    /// Session source; a null probe reports a local session. Only a disconnect
+    /// consults it: disconnecting a remote machine ends the session that would
+    /// have to fix it.
+    /// </param>
+    /// <param name="allowRemoteSession">
+    /// True when the user passed the explicit override. It only lifts the
+    /// disconnect refusal; reconnect, startup recovery and the forced enable
+    /// are always allowed because they restore connectivity.
+    /// </param>
     public ToggleCoordinator(
         IAdapterCatalog catalog,
         IAdapterSwitcher switcher,
         StateJournal journal,
-        IAppLog log)
+        IAppLog log,
+        ISessionProbe? sessionProbe = null,
+        bool allowRemoteSession = false)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _switcher = switcher ?? throw new ArgumentNullException(nameof(switcher));
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _sessionProbe = sessionProbe;
+        _allowRemoteSession = allowRemoteSession;
     }
 
     /// <summary>Current state.</summary>
@@ -80,6 +100,15 @@ public sealed class ToggleCoordinator : IDisposable
 
         try
         {
+            if (RemoteSessionBlocksDisconnect())
+            {
+                // Nothing has been touched: the state stays where it was and
+                // the journal is not written. Disconnecting from inside a
+                // Remote Desktop session would drop the session itself.
+                _log.LogWarning("toggle.remote_session_blocked");
+                return new ToggleResult(State, ToggleOutcome.RemoteSessionBlocked, "remote session");
+            }
+
             SetState(ToggleState.Disconnecting);
 
             IReadOnlyList<AdapterSnapshot> snapshots;
@@ -702,6 +731,9 @@ public sealed class ToggleCoordinator : IDisposable
     }
 
     private static string NormalizeId(string value) => value.Trim().Trim('{', '}');
+
+    private bool RemoteSessionBlocksDisconnect() =>
+        !_allowRemoteSession && _sessionProbe?.IsRemoteSession == true;
 
     private bool TryEnter()
     {

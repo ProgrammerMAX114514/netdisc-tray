@@ -44,6 +44,10 @@ internal static class Program
             args,
             argument => string.Equals(argument, "--force-enable-all", StringComparison.OrdinalIgnoreCase));
 
+        var allowRemote = Array.Exists(
+            args,
+            argument => string.Equals(argument, "--allow-remote", StringComparison.OrdinalIgnoreCase));
+
         try
         {
             using var guard = new SingleInstanceGuard(MutexName);
@@ -72,7 +76,13 @@ internal static class Program
                 return 1;
             }
 
-            log.LogInfo("app.start", ("version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"));
+            var sessionProbe = new WindowsSessionProbe();
+
+            log.LogInfo(
+                "app.start",
+                ("version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"),
+                ("remote_session", sessionProbe.IsRemoteSession),
+                ("allow_remote", allowRemote));
 
             var catalog = new WindowsAdapterCatalog();
             var journal = new StateJournal(AppPaths.StateFile, log);
@@ -81,7 +91,7 @@ internal static class Program
             // The coordinator outlives reconciliation: the tray menu calls the
             // same instance, so a click and a startup recovery can never run at
             // the same time.
-            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, sessionProbe, allowRemote);
 
             // Explicit escape hatch: enable every disabled physical adapter and
             // clear the journal, then exit without showing a tray. The exit code

@@ -20,9 +20,11 @@ sends the same request. A refresh on address events and a thirty second poll
 reconcile the state against the device state through `Observe`, which never
 writes an adapter. `--force-enable-all` enables every disabled physical adapter
 and clears the journal once all are verified; the Exit command is disabled while
-a switch runs. Start at logon is not implemented. Never describe planned
-behaviour in the present tense, in code comments, README, `SECURITY.md` or a
-pull request body.
+a switch runs. A disconnect is refused inside a Remote Desktop session, with
+`--allow-remote` as the explicit override; reconnect, startup recovery and the
+forced enable are never refused. Start at logon is not implemented. Never
+describe planned behaviour in the present tense, in code comments, README,
+`SECURITY.md` or a pull request body.
 
 ## Non-negotiable design rules
 
@@ -146,7 +148,7 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |
-| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), rollback |
+| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `WindowsSessionProbe`, rollback |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |

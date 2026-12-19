@@ -21,7 +21,7 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 ## 用例顺序
 
-TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
 
 ## 用例
 
@@ -333,6 +333,28 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
   `app.already_running`。
 
 记录：退出码、执行前后网卡状态，以及是否出现过 `adapter.enable_fallback`。
+
+### TC-21 远程桌面会话中拒绝断网
+
+步骤：
+
+1. 通过远程桌面连接到该机器并登录。
+2. 在会话中启动托盘，确认 `Status: connected`。
+3. 点击 `Disconnect`（或双击图标）。
+4. 退出托盘并以 `NetDiscTray.exe --allow-remote` 启动，仅在需要验证覆盖开关时继续。
+
+预期：
+
+- 第 3 步：弹出对话框，说明远程桌面会话中禁用断网且没有改动任何东西；图标保持绿色，
+  菜单仍显示 `Disconnect`。
+- `Get-NetAdapter -Physical` 无变化，日志不出现 `adapter.command`，不生成
+  `state.json`。
+- 日志出现 `toggle.remote_session_blocked`，`app.start` 带
+  `remote_session=True allow_remote=False`。
+- 以 `--allow-remote` 重启后，`app.start` 带 `remote_session=True allow_remote=True`，
+  断网可正常执行。
+
+记录：对话框中的结果、是否有网卡状态变化，以及 `app.start` 的字段值。
 
 ## 托盘不可用时如何恢复
 
