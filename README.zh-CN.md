@@ -80,19 +80,23 @@ NetDiscTray.exe --allow-remote       # 启动托盘，允许在远程会话中�
 ## 系统要求
 
 - Windows 10（2004 或更高版本）或 Windows 11，x64。
+- 目标机器需安装 .NET 10 Desktop Runtime（x64）：默认发布为依赖框架版本。自包含
+  构建不需要运行时。
 - 运行托盘需要管理员权限；分类与自检不需要提权。
-- 构建需要 .NET SDK 10.0.401；发布版本为自包含。
+- 构建需要 .NET SDK 10.0.401。
 
 ## 构建
 
 ```
 dotnet restore NetDisc.slnx
 dotnet build NetDisc.slnx -c Release --no-restore
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```
 
-SDK 版本由 `global.json` 固定；警告即错误。单文件产物约 103 MB，即运行时本身：
-WinForms 不支持 IL 裁剪。单文件压缩正在评估中。
+SDK 版本由 `global.json` 固定；警告即错误。`NetDisc.App.csproj` 的发布默认值生成
+依赖框架的单文件，约 0.6 MB：目标机器提供 .NET 10 Desktop Runtime。目标机器没有
+运行时，追加 `-p:SelfContained=true`；产物约 103 MB，因为 WinForms 不支持 IL 裁剪，
+体积就是运行时本身。该构建的单文件压缩正在评估中。
 
 ## 测试与静态检查
 

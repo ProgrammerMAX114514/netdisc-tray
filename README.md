@@ -92,22 +92,26 @@ Planned, in order: start with Windows, then the release pipeline.
 ## Requirements
 
 - Windows 10 (version 2004 or later) or Windows 11, x64.
+- .NET 10 Desktop Runtime (x64) on the target machine: the default publish is
+  framework-dependent. A self-contained build needs no runtime.
 - Administrator rights to run the tray; classification and the selftest run
   without elevation.
-- .NET SDK 10.0.401 to build; the published build is self-contained.
+- .NET SDK 10.0.401 to build.
 
 ## Build
 
 ```
 dotnet restore NetDisc.slnx
 dotnet build NetDisc.slnx -c Release --no-restore
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 ^
-  --self-contained true -p:PublishSingleFile=true -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```
 
-The SDK version is pinned in `global.json`; warnings are errors. The single-file
-build is around 103 MB, which is the runtime itself: WinForms does not support IL
-trimming. Single-file compression is under evaluation.
+The SDK version is pinned in `global.json`; warnings are errors. The publish
+defaults in `NetDisc.App.csproj` produce a framework-dependent single file of
+about 0.6 MB: the target machine supplies the .NET 10 Desktop Runtime. For a
+machine without that runtime, add `-p:SelfContained=true`; the result is around
+103 MB, because WinForms does not support IL trimming and the size is the
+runtime itself. Single-file compression is under evaluation for that build.
 
 ## Test and analysis
 

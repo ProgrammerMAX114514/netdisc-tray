@@ -7,6 +7,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+### Changed
+
+- Publish defaults to a framework-dependent single file of about 0.6 MB that
+  needs the .NET 10 Desktop Runtime on the target machine. Add
+  `-p:SelfContained=true` for a roughly 103 MB build that carries the runtime.
+
 ### Added
 
 - Adapter classification as a pure function: loopback, tunnel, virtual
