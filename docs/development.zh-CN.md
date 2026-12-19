@@ -14,8 +14,12 @@ dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
 ```
+
+`NetDisc.App.csproj` 的发布默认值生成依赖框架的单文件，约 0.6 MB；目标机器需要
+.NET 10 Desktop Runtime。在发布命令后追加 `-p:SelfContained=true` 得到携带运行时
+的约 103 MB 构建。
 
 警告即错误：`Directory.Build.props` 设置了 `TreatWarningsAsErrors`，分析器告警在
 本地与 CI 都会让构建失败。不要为通过检查而降低分析级别；修掉告警，或在最小范围

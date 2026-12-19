@@ -15,9 +15,13 @@ dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 ^
-  --self-contained true -p:PublishSingleFile=true -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
 ```
+
+The publish defaults in `NetDisc.App.csproj` produce a framework-dependent
+single file of about 0.6 MB; the target machine needs the .NET 10 Desktop
+Runtime. Add `-p:SelfContained=true` to the publish line for the roughly 103 MB
+build that carries the runtime.
 
 Warnings are errors: `TreatWarningsAsErrors` is set in `Directory.Build.props`,
 so analyzer findings fail the build locally as well as in CI. Do not lower the
