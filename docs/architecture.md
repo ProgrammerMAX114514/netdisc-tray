@@ -77,7 +77,13 @@ adapter the tool disabled itself.
    interface id, then run `netsh interface set interface name=<name>
    admin=disabled|enabled` with an argument list rather than a command string.
    The command has a 20 second timeout; the resulting state is then re-read for up
-   to 10 seconds instead of trusting the exit code alone.
+   to 10 seconds instead of trusting the exit code alone. An enable that `netsh`
+   rejects, or that its re-read never observes, retries once with
+   `pnputil /enable-device <pnp device id>` against the device node, because a
+   disabled device can drop out of the network stack and make `netsh` answer that
+   the connection does not exist; the fallback result is verified the same way.
+   Only an enable has the fallback: a disable that fails leaves the adapter as it
+   was, and the journal record stays accurate.
 4. A connection name that is empty, contains a control character or contains a
    quote is refused before any process starts.
 5. If a step fails, the adapters already changed are enabled again without the
@@ -89,8 +95,10 @@ adapter the tool disabled itself.
    for the next start.
 
 Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
-`StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` output is never
-parsed; only exit codes and the observed adapter state are used.
+`StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` and `pnputil`
+output is never parsed; only exit codes and the observed adapter state are used.
+When both the `netsh` attempt and the fallback fail, the `netsh` result is
+reported.
 
 ## Reconnecting
 
@@ -101,9 +109,15 @@ adapter the journal does not mention.
 A missing journal is reported as `JournalMissing` and nothing is touched. Once
 the journal is gone, a disable this tool performed and a disable the user
 performed are indistinguishable, and enabling both would undo a deliberate
-action. The dialog says so and points at Windows settings; the planned
-`--force-enable-all` escape hatch is where an explicit "enable everything" would
-belong.
+action. The dialog says so and points at Windows settings.
+
+`NetDiscTray.exe --force-enable-all` is the explicit way out. It enables every
+disabled adapter the classifier includes - including one the user disabled
+outside this tool - and clears the journal once every target, including any
+adapter the journal records that the classifier no longer includes, is verified
+enabled. It exits with code 0 on success, 1 otherwise. It never runs implicitly,
+and it needs the tray to be exited first: while another instance holds the
+single-instance mutex it changes nothing and says so.
 
 ## Tray menu
 
@@ -131,7 +145,9 @@ state, not the internal outcome name.
 
 The menu item is disabled until the first enumeration finishes, and again while a
 switch runs: a request sent before the adapter list is known would race the query
-it is about to invalidate.
+it is about to invalidate. The Exit command is disabled while a switch runs, and
+its handler refuses a click that was already queued, because exiting mid-switch
+would drop the rest of the operation and the rollback that would restore it.
 
 ## Following the machine
 

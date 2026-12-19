@@ -37,7 +37,10 @@ Disconnecting writes a state journal, then runs
 adapter, and verifies the device state afterwards instead of trusting the exit
 code. If an adapter fails, the adapters already disabled in that operation are
 enabled again and the journal is removed, because it would describe a state that
-no longer exists.
+no longer exists. Enabling an adapter uses the same `netsh` form first; when it
+is rejected or the state does not change, the switcher falls back to
+`pnputil /enable-device <pnp device id>` and re-reads the device state. The Exit
+command is disabled while a switch runs.
 
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an
@@ -49,8 +52,15 @@ A background refresh, triggered by network address events and a thirty second
 poll, re-reads the adapter state. It reconciles and never writes an adapter: when
 every adapter the journal records is enabled again or is gone, the record is
 dropped and the state returns to connected, and a missing journal changes
-nothing. The only things that run `netsh` remain the switch command and startup
-reconciliation.
+nothing. The only things that run a switching command remain the switch command,
+startup reconciliation and the explicit reset below.
+
+An explicit reset is available as `NetDiscTray.exe --force-enable-all`. It
+enables every disabled adapter the classifier includes, including one the user
+disabled outside this tool, and removes the journal once all of them are
+verified enabled. It never runs implicitly and needs the tray to be exited first;
+when another instance holds the single-instance mutex it does nothing and says
+so.
 
 One asymmetry is worth stating plainly: the executable manifest requests
 administrator rights, so the process runs with a high integrity token at all
@@ -60,9 +70,10 @@ The realistic failure modes are a wrong classification (an adapter disabled that
 should have been left alone), a switch that fails halfway, and a journal that
 cannot be written. The last two are handled: rollback restores the adapters
 already changed, and a journal that cannot be written stops the operation before
-any adapter is touched. A wrong classification is the one no code undoes on its
-own. The journal records what was disabled, so `Reconnect` and the next start
-restore it, but the adapter stays disabled until one of those two happens.
+any adapter is touched. A wrong classification is not undone automatically: the
+journal records what was disabled, so `Reconnect` and the next start restore it,
+or the user can run `--force-enable-all` to enable every disabled physical
+adapter.
 
 ## Planned safeguards, not in force yet
 
@@ -70,7 +81,6 @@ The following are design commitments that are not in the tree. A reader must not
 rely on them until the change that implements them is merged. The status table in
 `README.md` tracks the same list.
 
-- A `--force-enable-all` escape hatch for the case where the journal is lost.
 - Refusal to run inside a Remote Desktop session unless explicitly allowed,
   because disconnecting the machine would drop the session being used to fix it.
 - A logon task with highest privileges that validates its executable path
@@ -117,8 +127,8 @@ assessment: no download API, no reflection, no decode or decryption, no embedded
 resources and no URL literal anywhere in `src/` or `tests/` - and none in the
 flagged assembly either, which was checked directly. The tree has two process
 start sites: `TrayApplicationContext.TryStartShell`, which opens the log directory
-through the shell, and `ProcessRunner`, which runs `netsh.exe` with an argument
-list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
+through the shell, and `ProcessRunner`, which runs `netsh.exe` and `pnputil.exe`
+with an argument list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
 directory a test created for itself.
 
 ### Why this shape attracts detections
@@ -128,8 +138,8 @@ engine's rule is not public. What follows describes why binaries from this
 project are hard cases for heuristics. The flagged file was a test assembly, so
 none of it explains that particular result.
 
-- The executable requests administrator rights and runs `netsh.exe` to switch
-  network adapters. Process spawning plus network device manipulation is a
+- The executable requests administrator rights and runs `netsh.exe` (and
+  `pnputil.exe` as an enable fallback) to switch network adapters. Process spawning plus network device manipulation is a
   pattern it shares with software that genuinely deserves the label.
 - Single-file publishing extracts native libraries to a temporary directory at
   startup, which resembles a common unpacking technique.
@@ -158,7 +168,7 @@ offered as one.
    `TrayApplicationContext.TryStartShell`, which opens a known local directory.
    The journal is `src/NetDisc.Core/State/StateJournal.cs`, the code that decides
    what to switch is `src/NetDisc.Core/Switching/ToggleCoordinator.cs`, and the
-   only code that runs `netsh.exe` is
+   only code that runs `netsh.exe` or `pnputil.exe` is
    `src/NetDisc.Core/Switching/NetshAdapterSwitcher.cs` together with
    `src/NetDisc.Core/Processes/ProcessRunner.cs`.
 

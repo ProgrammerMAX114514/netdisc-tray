@@ -187,6 +187,12 @@ internal sealed class FakeProcessRunner : IProcessRunner
     /// <summary>Result returned for every call.</summary>
     public ProcessResult Result { get; set; } = new(0, string.Empty, string.Empty, TimedOut: false);
 
+    /// <summary>
+    /// Optional per-call result, chosen by the executable name. When null the
+    /// fixed <see cref="Result"/> is returned for every call.
+    /// </summary>
+    public Func<string, string[], ProcessResult>? Behaviour { get; set; }
+
     /// <summary>When true, a successful call applies the requested state to the catalog.</summary>
     public bool AppliesStateChange { get; set; } = true;
 
@@ -196,14 +202,17 @@ internal sealed class FakeProcessRunner : IProcessRunner
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
-        Calls.Add((fileName, System.Linq.Enumerable.ToArray(arguments)));
+        var args = System.Linq.Enumerable.ToArray(arguments);
+        Calls.Add((fileName, args));
 
-        if (AppliesStateChange && Result.Succeeded)
+        var result = Behaviour is not null ? Behaviour(fileName, args) : Result;
+
+        if (AppliesStateChange && result.Succeeded)
         {
-            Apply(arguments);
+            Apply(args);
         }
 
-        return Task.FromResult(Result);
+        return Task.FromResult(result);
     }
 
     private void Apply(IReadOnlyList<string> arguments)

@@ -38,6 +38,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _toggleItem;
+    private readonly ToolStripMenuItem _exitItem;
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly Dictionary<TrayIconState, Icon> _icons = new();
 
@@ -70,13 +71,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // while the status is still unknown would race the startup query and
         // could act on an adapter list that is about to change.
         _toggleItem = new ToolStripMenuItem(Strings.MenuDisconnect, null, OnToggle) { Enabled = false };
+        _exitItem = new ToolStripMenuItem(Strings.MenuExit, null, OnExit);
 
         _menu = new ContextMenuStrip();
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(_toggleItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Strings.MenuOpenLogFolder, null, OnOpenLogFolder);
-        _menu.Items.Add(Strings.MenuExit, null, OnExit);
+        _menu.Items.Add(_exitItem);
 
         _icon = new NotifyIcon
         {
@@ -294,6 +296,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _toggleItem.Enabled = !_switching;
                 break;
         }
+
+        // Exit is unavailable while a switch runs. Leaving mid-switch drops the
+        // rest of the operation, and the rollback that would restore it, on the
+        // floor; the next start could recover, but the user would be offline
+        // until then.
+        _exitItem.Enabled = !_switching;
     }
 
     private void SetIcon(TrayIconState state) => _icon.Icon = _icons[state];
@@ -334,6 +342,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _statusItem.Text = disconnecting ? Strings.StatusDisconnecting : Strings.StatusReconnecting;
             _icon.Text = Strings.TooltipBusy;
             _toggleItem.Enabled = false;
+            _exitItem.Enabled = false;
 
             // These were written outside ApplyState, so the cached key no longer
             // describes the controls. Clearing it forces the repaint that
@@ -371,6 +380,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         finally
         {
             _switching = false;
+            _exitItem.Enabled = true;
         }
 
         // Repaint after the dialog closes. ApplyState enables the menu item from
@@ -436,6 +446,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnExit(object? sender, EventArgs e)
     {
+        if (_switching)
+        {
+            // The menu item is disabled while a switch runs, so this only
+            // catches a click that was already queued when the switch started.
+            _log.LogWarning("app.exit_blocked");
+            return;
+        }
+
         _log.LogInfo("app.exit_requested");
         _icon.Visible = false;
         ExitThread();

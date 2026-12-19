@@ -145,6 +145,99 @@ public sealed class NetshAdapterSwitcherTests
         Assert.False(adapter.Enabled);
     }
 
+    [Fact]
+    public async Task FallsBackToPnpUtilWhenNetshRejectsAnEnable()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Behaviour = (fileName, _) =>
+            {
+                if (fileName == "netsh.exe")
+                {
+                    return new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false);
+                }
+
+                adapter.Enabled = true;
+                return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            },
+        };
+        var log = new RecordingLog();
+
+        var result = await CreateSwitcher(runner, catalog, log)
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: true);
+
+        Assert.Equal(SwitchOutcome.Succeeded, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.Equal("netsh.exe", runner.Calls[0].FileName);
+        Assert.Equal("pnputil.exe", runner.Calls[1].FileName);
+        Assert.Equal(["/enable-device", adapter.PnpDeviceId], runner.Calls[1].Arguments);
+        Assert.True(log.Contains("adapter.enable_fallback"));
+        Assert.True(log.Contains("adapter.switched"));
+    }
+
+    [Fact]
+    public async Task ReportsTheNetshFailureWhenTheFallbackAlsoFails()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Behaviour = (fileName, _) => fileName == "netsh.exe"
+                ? new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false)
+                : new ProcessResult(2, "Access is denied.", string.Empty, TimedOut: false),
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: true);
+
+        Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
+        Assert.Equal(1, result.ExitCode);
+        Assert.False(adapter.Enabled);
+        Assert.Equal(2, runner.Calls.Count);
+    }
+
+    [Fact]
+    public async Task DoesNotFallBackToPnpUtilWhenDisabling()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Result = new ProcessResult(1, "rejected", string.Empty, TimedOut: false),
+            AppliesStateChange = false,
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
+        Assert.Single(runner.Calls);
+        Assert.True(adapter.Enabled);
+    }
+
+    [Fact]
+    public async Task DoesNotFallBackWhenTheTargetHasNoPnpDeviceId()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var target = new SwitchTarget(adapter.InterfaceId, adapter.ConnectionName, null);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Result = new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false),
+            AppliesStateChange = false,
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(target, enabled: true);
+
+        Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
+        Assert.Single(runner.Calls);
+        Assert.Equal("netsh.exe", runner.Calls[0].FileName);
+    }
+
     private static NetshAdapterSwitcher CreateSwitcher(
         IProcessRunner runner,
         IAdapterCatalog catalog,

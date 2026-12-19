@@ -264,6 +264,103 @@ public sealed class ToggleCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// Enables every included physical adapter that is currently disabled and
+    /// clears the journal when all of them are confirmed enabled.
+    /// </summary>
+    /// <remarks>
+    /// This is the explicit escape hatch for a machine normal recovery cannot
+    /// reach: a missing or unreadable journal, or an adapter the tool never
+    /// recorded. It also enables adapters the user disabled outside this tool,
+    /// so it is never called implicitly. It runs through the same gate and the
+    /// same switcher as a switch; the journal survives unless every target is
+    /// verified enabled, because keeping it is what lets the next start retry.
+    /// </remarks>
+    public async Task<ToggleResult> ForceEnableAllAsync(CancellationToken cancellationToken = default)
+    {
+        if (!TryEnter())
+        {
+            return new ToggleResult(State, ToggleOutcome.Busy, null);
+        }
+
+        try
+        {
+            SetState(ToggleState.Reconnecting);
+
+            IReadOnlyList<AdapterSnapshot> snapshots;
+
+            try
+            {
+                snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                _log.LogError("toggle.enumerate_failed", exception);
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
+            }
+
+            var targets = new List<SwitchTarget>();
+
+            foreach (var snapshot in snapshots)
+            {
+                if (snapshot.Classification.Include && !snapshot.IsEnabled)
+                {
+                    targets.Add(SwitchTarget.From(snapshot));
+                }
+            }
+
+            if (targets.Count > 0)
+            {
+                _log.LogWarning("toggle.force_enable_started", ("adapters", targets.Count));
+
+                if (!await EnableAllAsync(targets).ConfigureAwait(false))
+                {
+                    SetState(ToggleState.Faulted);
+                    return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "force enable incomplete");
+                }
+            }
+
+            // A target the journal records but the classifier no longer includes
+            // was not among the adapters enabled above. Verify the record as
+            // well before dropping it, so a journal entry for an adapter that is
+            // still disabled is not cleared on the strength of other adapters.
+            var recorded = ReadRecordedTargets();
+
+            if (recorded.Count > 0 && !await AllEnabledAsync(recorded).ConfigureAwait(false))
+            {
+                _log.LogWarning("toggle.force_enable_recorded_still_disabled", ("adapters", recorded.Count));
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "recorded adapter still disabled");
+            }
+
+            _journal.Clear();
+
+            if (targets.Count == 0)
+            {
+                SetState(ToggleState.Connected);
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "no disabled physical adapter");
+            }
+
+            _log.LogInfo("toggle.force_enabled", ("adapters", targets.Count));
+            SetState(ToggleState.Connected);
+            return new ToggleResult(ToggleState.Connected, ToggleOutcome.Completed, "forced");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private List<SwitchTarget> ReadRecordedTargets()
+    {
+        var read = _journal.Read();
+
+        return read.Status == JournalStatus.Loaded && read.Document is not null
+            ? TargetsFromJournal(read.Document)
+            : new List<SwitchTarget>();
+    }
+
     /// <summary>Disconnects when connected and reconnects otherwise.</summary>
     public Task<ToggleResult> ToggleAsync(CancellationToken cancellationToken = default)
     {

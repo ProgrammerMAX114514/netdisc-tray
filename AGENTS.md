@@ -13,13 +13,16 @@ installer.
 
 **Current state matters more than the design.** The tree enumerates adapters,
 classifies them, writes a log, shows a tray icon with one switch command, and
-contains the switching engine: journal, `netsh`, rollback and startup
-reconciliation. The menu command and startup reconciliation call the same
-coordinator. A double click on the icon sends the same request. A refresh on
-address events and a thirty second poll reconcile the state against the device
-state through `Observe`, which never writes an adapter. Start at logon is not
-implemented. Never describe planned behaviour in the present tense, in code
-comments, README, `SECURITY.md` or a pull request body.
+contains the switching engine: journal, `netsh` with a `pnputil /enable-device`
+fallback for enables, rollback and startup reconciliation. The menu command and
+startup reconciliation call the same coordinator. A double click on the icon
+sends the same request. A refresh on address events and a thirty second poll
+reconcile the state against the device state through `Observe`, which never
+writes an adapter. `--force-enable-all` enables every disabled physical adapter
+and clears the journal once all are verified; the Exit command is disabled while
+a switch runs. Start at logon is not implemented. Never describe planned
+behaviour in the present tense, in code comments, README, `SECURITY.md` or a
+pull request body.
 
 ## Non-negotiable design rules
 
@@ -39,10 +42,10 @@ makes a test pass.
    Agent-side verification stops at the read-only selftest. Do not run the tray
    executable, and do not call `DisconnectAsync`, because the code "looks
    correct".
-3. **Localized console output is not a contract.** `netsh` writes differently
-   depending on the system language, so the switcher uses the exit code and a
-   re-read of the adapter state and never parses stdout. The output is captured
-   for the log only.
+3. **Localized console output is not a contract.** `netsh` and `pnputil` write
+   differently depending on the system language, so the switcher uses the exit
+   code and a re-read of the adapter state and never parses stdout. The output
+   is captured for the log only.
 4. **Order of operations.** The state journal is written and flushed before the
    first adapter is touched, and a failed write stops the operation. Do not
    reorder that to save a round trip.
@@ -57,8 +60,9 @@ makes a test pass.
    and stops there.
 7. **Processes are started in exactly two places, always with an argument list.**
    `TrayApplicationContext.TryStartShell` opens the log directory through the
-   shell, and `ProcessRunner` runs `netsh.exe`. Do not add a third site and never
-   concatenate a command line.
+   shell, and `ProcessRunner` runs the switching tools (`netsh.exe` and, as an
+   enable fallback, `pnputil.exe`). Do not add a third site and never concatenate
+   a command line.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
    files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
    newline, no trailing whitespace and LF line endings, so a "just add a Chinese
@@ -142,7 +146,7 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |
-| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher`, rollback |
+| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), rollback |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
