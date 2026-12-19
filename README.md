@@ -19,17 +19,15 @@ English | [Chinese](README.zh-CN.md)
 
 Current version: **0.1.0**, unreleased. No tag has been published yet.
 
-`netdisc-tray` is a Windows system tray utility that cuts a machine off the
-network by disabling its physical network adapters, and restores connectivity by
-enabling exactly the adapters it disabled. Disconnecting an adapter is equivalent
-to unplugging the cable: the interface disappears, including its IPv4 and IPv6
-addresses, and Wi-Fi must reassociate when it comes back.
+`netdisc-tray` is a Windows tray utility that takes a machine offline by
+disabling its physical network adapters and restores connectivity by enabling
+exactly the adapters it disabled. Disabling an adapter is like unplugging the
+cable: the interface and its IP addresses disappear, and Wi-Fi must reassociate
+when it returns.
 
-The interaction is a right-click menu on the tray icon: one command that reads
-`Disconnect` while the machine is online and `Reconnect` after the tool took it
-offline. A double click on the icon sends the same request through the same path,
-so the two cannot disagree. The double click is the faster way to ask and the
-easier one to trigger by accident; the menu stays the documented way.
+Right-click the tray icon for one command: `Disconnect` while online,
+`Reconnect` after the tool took the machine offline. A double click sends the
+same request through the same path.
 
 ## Status
 
@@ -38,112 +36,63 @@ easier one to trigger by accident; the menu stays the documented way.
 | Tray host, single instance guard, rolling log | implemented |
 | Adapter classification (physical vs virtual) | implemented |
 | Read-only diagnostics (`tools/NetDisc.Selftest`) | implemented |
-| Command line: `--status`, `--plan`, `--list-adapters` | implemented, in the selftest tool |
 | Switching engine: journal, `netsh`, `pnputil` fallback, rollback | implemented |
-| Startup reconciliation of a journal left by an earlier run | implemented |
-| Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
-| Refusal to disconnect inside a Remote Desktop session | implemented, not yet verified on hardware |
-| Tray menu switch with busy and error states | implemented, verified on one adapter; full matrix in [testing.md](docs/testing.md) pending |
-| Double click to toggle | implemented, not yet verified on hardware |
+| Startup reconciliation of a journal from an earlier run | implemented |
+| Tray menu switch and double click | implemented; one adapter verified on hardware |
 | Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
+| Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
+| Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | planned |
 | Release pipeline and signed tag | planned |
 
-The tray menu switches the machine and reports what happened: the icon turns
-amber while `netsh` runs, red when the adapters are disabled, green again after a
-reconnect, and grey when the last operation did not finish cleanly. A failure
-opens a dialog that says whether the adapters were restored. The read-only
-commands still live in the selftest tool rather than in the tray executable, so
-asking a question does not raise an elevation prompt.
+The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 
-Reconnecting reads the state journal and enables only the adapters it records.
-When the journal is missing - it can be deleted by hand, or never written if the
-first switch failed before touching anything - the tool changes nothing and says
-so, rather than enabling every disabled adapter on the machine. Enable those from
-Windows settings; the tool does not guess which of them it turned off.
+## Behaviour
 
-An enable that `netsh` rejects falls back to `pnputil /enable-device`, because a
-disabled device can drop out of the network stack and make `netsh` answer that
-the connection does not exist. For the case normal recovery cannot reach - a
-missing journal, or an adapter the tool never recorded - exit the tray and run
-`NetDiscTray.exe --force-enable-all` from an elevated prompt: it enables every
-disabled physical adapter, clears the journal once all are verified, and exits
-with code 0 when it succeeded. The Exit command is unavailable while a switch
-runs, so the process cannot be closed halfway through an operation.
+- **Excludes virtual adapters.** Loopback, tunnel, VPN, container and filter
+  interfaces, plus anything WMI does not report as physical, are skipped. When
+  evidence is ambiguous the adapter is skipped rather than disabled.
+- **Rolls back a failed disable.** The state journal is written before the first
+  adapter is touched; if a disable fails, adapters already changed are restored
+  and the journal is dropped unless every target is read back as enabled.
+- **Recovers what it disabled.** Reconnect and startup reconciliation enable only
+  the adapters the journal records. With no journal, nothing is touched.
+- **Reaches a disabled device.** An enable that `netsh` rejects falls back to
+  `pnputil /enable-device`, verified through WMI `NetEnabled` like any switch.
+- **Refuses to disconnect inside a Remote Desktop session.** Nothing is changed
+  unless the tray was started with `--allow-remote`; reconnect, recovery and
+  `--force-enable-all` are never refused. Only the Windows console/Remote Desktop
+  split is detected, so a third-party remote control tool is not caught.
+- **Follows the machine.** Address events and a 30 s poll re-read the adapter
+  state; an adapter enabled outside the tool or unplugged drops the journal and
+  returns the icon to connected. The refresh never changes an adapter.
+- **Keeps a log without personal data.** Timestamps, event names, adapter names
+  and counts; no MAC address, SSID, IP address, host name or user name.
+- **Diagnostics never change state.** The selftest is read-only and safe on a CI
+  runner.
 
-Disconnecting is refused inside a Remote Desktop session, because it would end
-the session that would have to bring the machine back. The tray shows a dialog
-and logs `toggle.remote_session_blocked`; nothing changes. Reconnect, startup
-recovery and `--force-enable-all` are never refused. To allow a disconnect from
-a remote session, exit the tray and start `NetDiscTray.exe --allow-remote`. The
-check reads the Windows session flag, so a third-party remote control tool
-driving the console session is not detected.
+### Recovery commands
 
-The tray follows the machine rather than only the last request it made. Windows
-reports address changes, and the tool re-reads the adapter state on each one and
-every thirty seconds regardless. An adapter enabled from Device Manager, or a USB
-adapter that was unplugged, drops the journal and turns the icon green again
-without waiting for the next start. That refresh never changes an adapter.
+If normal reconnect cannot help (a missing journal, or an adapter the tool never
+recorded), exit the tray and run from an elevated prompt:
 
-[testing.md](docs/testing.md) lists the cases that need real adapters: the
-disconnect, the reconnect, a process killed while offline, a restart while
-offline, and a corrupt journal.
+```
+NetDiscTray.exe --force-enable-all   # enable every disabled physical adapter
+NetDiscTray.exe --allow-remote       # start the tray, allowing disconnect in a remote session
+```
 
-## Features
-
-Implemented today:
-
-- **Classification that errs towards not touching anything.** Loopback and
-  tunnel interfaces, virtual adapter descriptions (Hyper-V, VMware, VirtualBox,
-  TAP, Wintun, WireGuard, Tailscale, ZeroTier, Npcap, Docker, WSL, Bluetooth
-  PAN, Wi-Fi Direct), non-hardware PnP enumerators and devices WMI reports as
-  non-physical are excluded. When the evidence is ambiguous the adapter is
-  skipped rather than disabled.
-- **Disabled devices stay visible.** Enumeration merges the operating system
-  view with the WMI device view, so a device that is currently disabled can
-  still be reported and, later, re-enabled.
-- **Diagnostics that never change state.** The selftest enumerates, classifies
-  and serialises; it exits with a documented code and is safe on a CI runner.
-- **A switch that can be undone.** One menu command disables every included
-  adapter; the same command re-enables exactly the adapters the tool disabled.
-  The state journal is written before the first adapter is touched, so a process
-  that dies mid-operation leaves a record instead of a machine the next start
-  cannot explain.
-- **Rollback when one adapter refuses.** If disabling an adapter fails, the ones
-  already disabled in that operation are enabled again and the journal is
-  dropped, because it would describe a state that no longer exists.
-- **Recovery that reaches a disabled device.** An enable that `netsh` rejects
-  falls back to `pnputil /enable-device` against the device node, and its result
-  is verified through WMI `NetEnabled` like any other switch. An explicit
-  `--force-enable-all` enables every disabled physical adapter and clears the
-  journal once all of them are confirmed; it is the way out when the journal is
-  lost. The Exit command is disabled while a switch runs.
-- **No disconnect from a remote session by accident.** Inside a Remote Desktop
-  session `Disconnect` is refused before anything is touched, because it would
-  cut the session being used to fix the machine. Restoring connectivity is
-  always allowed; `--allow-remote` is the explicit override.
-- **A tray that follows the machine.** An address change, and a thirty second
-  poll behind it, re-read the adapter state. When every adapter the journal
-  records is enabled again or gone, the record is dropped and the icon returns
-  to connected. The refresh never enables or disables anything, and a state left
-  faulted by an unfinished operation stays faulted until an explicit request or
-  the next start, because a refresh cannot know whether the machine is fine.
-- **A log without personal data.** Timestamps and event names, plus the fields
-  each event carries: adapter counts, connection names, the requested state,
-  outcomes, exit codes, detail strings and the log folder path. No MAC address,
-  SSID, IP address, host name or user name. Classification reasons appear in the
-  diagnostic report, not in the log.
+The Exit command is disabled while a switch runs. See
+[docs/testing.md](docs/testing.md#recovering-without-the-tray) for restoring
+adapters without the tray.
 
 Planned, in order: start with Windows, then the release pipeline.
 
 ## Requirements
 
-- Windows 10 (version 2004 or later) or Windows 11, x64. The `pnputil` enable
-  fallback needs Windows 10 version 2004.
-- Administrator rights to run the tray application. Classification and the
-  selftest run without elevation.
-- .NET SDK 10.0.401 to build. The published build will be self-contained; no
-  runtime installation is planned for users.
+- Windows 10 (version 2004 or later) or Windows 11, x64.
+- Administrator rights to run the tray; classification and the selftest run
+  without elevation.
+- .NET SDK 10.0.401 to build; the published build is self-contained.
 
 ## Build
 
@@ -154,12 +103,9 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -r win-x64 ^
   --self-contained true -p:PublishSingleFile=true -o artifacts/publish
 ```
 
-The SDK version is pinned in `global.json`; a different major version fails
-instead of silently switching. Warnings are errors, in the IDE and in CI alike.
-
-The single-file build is currently around 103 MB. WinForms does not support IL
-trimming, so the size is the runtime itself; single-file compression is under
-evaluation.
+The SDK version is pinned in `global.json`; warnings are errors. The single-file
+build is around 103 MB, which is the runtime itself: WinForms does not support IL
+trimming. Single-file compression is under evaluation.
 
 ## Test and analysis
 
@@ -169,17 +115,10 @@ dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
 ```
 
-The unit tests cover the classification decision table, including the cases that
-are easy to get wrong: Bluetooth PAN reported as Ethernet, Wi-Fi Direct with a
-hardware address, `ROOT\` software adapters and the degraded path when WMI does
-not answer. They also cover the state journal, the process runner, the `netsh`
-wrapper and the coordinator, against fakes.
-
-What fakes cannot prove is that `netsh` disables the adapters a real machine has,
-or that Windows keeps them disabled across a restart.
-[docs/testing.md](docs/testing.md) lists the cases that need hardware, the
-expected tray state and log lines for each, and how to restore connectivity
-without the tray.
+Unit tests cover the classification table, journal, process runner, switcher and
+coordinator against fakes. What fakes cannot prove is that `netsh` disables real
+adapters and that Windows keeps them disabled across a restart;
+[docs/testing.md](docs/testing.md) lists the hardware cases.
 
 ## Diagnostics
 
@@ -187,30 +126,10 @@ without the tray.
 dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 ```
 
-Output lists every interface with `keep` or `skip`, the exclusion reason and the
-confidence. Exit codes: `0` success, `2` enumeration failed, `3` a physical
-adapter was required but none was found, `4` unexpected failure.
-
-`--require-physical` must not be used on a hosted CI runner: those machines are
-virtual, their adapters sit on the `VMBUS` bus, and the classifier excludes them
-by design.
-
-## How it works
-
-Classification is a pure function over a small facts record, evaluated in a
-fixed order with exclusion first: interface type, description markers, PnP
-presence, PnP enumerator (`PCI`, `USB`, `SD`), the WMI physical flag, then a
-hardware address as last resort. The full table is in
-[docs/architecture.md](docs/architecture.md).
-
-Switching runs `netsh interface set interface name=<name> admin=disabled` per
-adapter with an argument list and a timeout, then verifies the resulting state
-instead of trusting the exit code. Localised `netsh` output is never parsed. The
-state journal is written before the first adapter is touched, and the next start
-re-enables whatever the tool disabled, so a killed process cannot leave a machine
-offline. Reconnecting reads the journal rather than re-classifying the adapters,
-so it enables only what the tool itself disabled. The status table above is the
-authority on what is implemented.
+Lists every interface as `keep` or `skip` with the reason and confidence. Exit
+codes: `0` success, `2` enumeration failed, `3` a physical adapter was required
+but none was found, `4` unexpected failure. Do not use `--require-physical` on a
+hosted CI runner: those adapters sit on `VMBUS` and are excluded by design.
 
 ## Project layout
 
@@ -225,42 +144,35 @@ docs/                   architecture, development and hardware test notes,
                         English and Chinese
 ```
 
+The classification table and switch sequence are in
+[docs/architecture.md](docs/architecture.md).
+
 ## Install and uninstall
 
-Planned. The target layout is `%ProgramFiles%\NetDiscTray` plus a logon
-scheduled task with highest privileges; the executable path will be validated
-before the task is registered, because a highest-privilege task pointing at a
-user-writable directory is a privilege escalation. Nothing is installed by the
-current tree: the published executable runs from wherever it is placed.
+Planned: `%ProgramFiles%\NetDiscTray` plus a logon task with highest privileges.
+The task will validate the executable path before registration, because a
+highest-privilege task pointing at a user-writable directory is a privilege
+escalation. Nothing is installed today; the executable runs from wherever it is
+placed.
 
 ## Security
 
-Read [SECURITY.md](SECURITY.md) before reporting a problem. In short: report
-privately through the Security tab, never in a public issue. The executable
-requests administrator rights, and the tray menu uses that elevation to disable
-adapters; the state journal is written first and a failed switch is rolled back.
+Read [SECURITY.md](SECURITY.md) before reporting a problem: report privately
+through the Security tab, never in a public issue. There is no telemetry and no
+auto-update.
 
-Disconnecting is refused inside a Remote Desktop session unless the tray was
-started with `--allow-remote`; the check reads the Windows session flag, so a
-third-party remote control tool is not detected. The logon task with its
-path check is still missing and listed in `SECURITY.md`. There is no telemetry
-and no auto-update.
-
-Antivirus software may flag a build. One false positive is already recorded:
-Huorong reported the test assembly as a downloader while 68 other engines,
-including the other Chinese vendors tested, reported it clean. The assessment,
-how to verify a binary yourself and what actually helps are in
-[SECURITY.md](SECURITY.md#antivirus-false-positives). In short: compare the
-SHA-256 with the published value, and report the detection to the vendor rather
-than disabling the scanner.
+Antivirus software may flag a build; the assessment, how to verify a binary and
+what actually helps are in
+[SECURITY.md](SECURITY.md#antivirus-false-positives). Compare the SHA-256 with
+the published value and report the detection to the vendor rather than disabling
+the scanner.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Every change goes through a pull
-request with an independent reviewer, three required checks and GPG-signed
-commits; the branch rules are enforced, not advisory. Community expectations are
-in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). The change history is summarised in
-[CHANGELOG.md](CHANGELOG.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md): every change goes through a pull request
+with an independent reviewer, three required checks and GPG-signed commits.
+Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); the
+change history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
