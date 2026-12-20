@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
+using NetDisc.Core.Autostart;
 using NetDisc.Core.Logging;
 using NetDisc.Core.Switching;
 
@@ -34,10 +35,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly IAppLog _log;
     private readonly IAdapterCatalog _catalog;
     private readonly ToggleCoordinator _coordinator;
+    private readonly AutostartManager _autostart;
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _toggleItem;
+    private readonly ToolStripMenuItem _autostartItem;
     private readonly ToolStripMenuItem _exitItem;
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly Dictionary<TrayIconState, Icon> _icons = new();
@@ -47,13 +50,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _refreshing;
     private bool _refreshQueued;
     private bool _disposed;
+    private bool _autostartBusy;
     private (ToggleState State, int Count, bool Switching)? _painted;
 
-    public TrayApplicationContext(IAppLog log, IAdapterCatalog catalog, ToggleCoordinator coordinator)
+    public TrayApplicationContext(
+        IAppLog log,
+        IAdapterCatalog catalog,
+        ToggleCoordinator coordinator,
+        AutostartManager autostart)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _autostart = autostart ?? throw new ArgumentNullException(nameof(autostart));
 
         // All four glyphs are created once and kept for the lifetime of the
         // context. Replacing NotifyIcon.Icon with an icon that was just disposed
@@ -71,12 +80,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // while the status is still unknown would race the startup query and
         // could act on an adapter list that is about to change.
         _toggleItem = new ToolStripMenuItem(Strings.MenuDisconnect, null, OnToggle) { Enabled = false };
+        _autostartItem = new ToolStripMenuItem(Strings.MenuStartWithWindows, null, OnAutostartClick);
         _exitItem = new ToolStripMenuItem(Strings.MenuExit, null, OnExit);
 
         _menu = new ContextMenuStrip();
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(_toggleItem);
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(_autostartItem);
         _menu.Items.Add(Strings.MenuOpenLogFolder, null, OnOpenLogFolder);
         _menu.Items.Add(_exitItem);
 
@@ -118,6 +129,104 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _pollTimer.Start();
 
         _ = RefreshStatusAsync(announce: true);
+        _ = RefreshAutostartAsync();
+    }
+
+    private async Task RefreshAutostartAsync()
+    {
+        var enabled = false;
+
+        try
+        {
+            enabled = await _autostart.IsEnabledAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // An unreadable task state shows as not enabled; the click handler
+            // reports the failure if the user tries to change it.
+            _log.LogError("autostart.query_failed", exception);
+        }
+
+        PostUi(() =>
+        {
+            if (!_disposed)
+            {
+                _autostartItem.Checked = enabled;
+            }
+        });
+    }
+
+    private async void OnAutostartClick(object? sender, EventArgs e)
+    {
+        try
+        {
+            await RunAutostartAsync().ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            _log.LogError("tray.autostart_handler_failed", exception);
+        }
+    }
+
+    private async Task RunAutostartAsync()
+    {
+        if (_autostartBusy)
+        {
+            return;
+        }
+
+        _autostartBusy = true;
+        _autostartItem.Enabled = false;
+
+        try
+        {
+            var target = !_autostartItem.Checked;
+            AutostartResult result;
+
+            try
+            {
+                result = await _autostart
+                    .SetEnabledAsync(target, Environment.ProcessPath)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                _log.LogError("tray.autostart_exception", exception);
+                result = new AutostartResult(AutostartOutcome.UnexpectedFailure, exception.GetType().Name);
+            }
+
+            _log.LogInfo(
+                "tray.autostart",
+                ("enabled", target),
+                ("outcome", result.Outcome.ToString()),
+                ("detail", result.Detail));
+
+            if (!result.Succeeded)
+            {
+                _log.LogWarning(
+                    "tray.autostart_failed",
+                    ("outcome", result.Outcome.ToString()),
+                    ("detail", result.Detail));
+                MessageBox.Show(
+                    Strings.AutostartFailedMessage(result.Outcome, result.Detail),
+                    Strings.AppName,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _autostartBusy = false;
+
+            if (!_disposed)
+            {
+                _autostartItem.Enabled = true;
+            }
+        }
+
+        // Re-read the task rather than trusting the result, so the check mark
+        // always shows what Task Scheduler reports.
+        await RefreshAutostartAsync().ConfigureAwait(true);
     }
 
     /// <summary>
