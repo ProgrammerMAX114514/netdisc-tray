@@ -43,6 +43,10 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 打包为 `netdisc-tray.win64.zip`，生成 `SHA256SUMS.txt`，并创建 GitHub Release。
 标签中带 `-` 的标记为预发布。也可以用已有标签手工触发该工作流。
 
+`Directory.Build.props` 里的 `<Version>` 是唯一的版本来源：程序集元数据、About
+对话框与发布工作流都读取它。工作区有未提交改动时，本地构建的信息版本为
+`+<commit>-dirty`；About 显示的版本末尾带 `-dirty`，发布校验仍只比较 `+` 之前的部分。
+
 ## 文本规则
 
 - 所有入库文件为 ASCII，文件名包含 `.zh` 的除外。

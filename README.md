@@ -17,7 +17,7 @@ English | [Chinese](README.zh-CN.md)
 > The author is not responsible or liable for any consequence arising from the
 > use of this software. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
-Current version: **0.1.0**, unreleased. No tag has been published yet.
+Current version: **0.1.0-beta**, unreleased. No tag has been published yet.
 
 `netdisc-tray` is a Windows tray utility that takes a machine offline by
 disabling its physical network adapters and restores connectivity by enabling
@@ -45,6 +45,7 @@ same request through the same path.
 | Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
+| About dialog with the build version and GitHub link | implemented |
 | Release workflow, tag-triggered | implemented; tags are signed by hand and not pushed yet |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
@@ -76,6 +77,9 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   Files is accepted, because a task elevated to the user's token pointing at a
   user-writable directory would let anything replace the executable and run
   elevated at the next logon.
+- **Shows its version.** `About` in the tray menu opens a dialog with the build
+  version and a clickable link to the GitHub repository. Local builds from a
+  working tree with uncommitted changes append `-dirty` to the version.
 - **Keeps a log without personal data.** Timestamps, event names, adapter names
   and counts; no MAC address, SSID, IP address, host name or user name.
 - **Diagnostics never change state.** The selftest is read-only and safe on a CI

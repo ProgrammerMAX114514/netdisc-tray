@@ -51,6 +51,12 @@ framework-dependent single file and refuses to publish unless the tag, the
 as a prerelease. The workflow can also be dispatched by hand with an existing
 tag.
 
+The `<Version>` value in `Directory.Build.props` is the single source of truth:/nassembly metadata, the About dialog and the release workflow all read it. A
+local build from a working tree with uncommitted changes carries
+`+<commit>-dirty` in its informational version; the About dialog shows the
+version with a trailing `-dirty`, and the release check still compares only the
+part before `+`.
+
 ## Text rules
 
 - Every tracked file is ASCII, unless its file name contains `.zh`.

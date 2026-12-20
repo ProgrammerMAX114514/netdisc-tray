@@ -1,0 +1,26 @@
+<Project>
+
+  <!--
+    Append "-dirty" to the informational version when the working tree has
+    uncommitted changes, so a local build can be told apart from one built
+    from a clean checkout. The release workflow strips the "+<commit>" part
+    and compares the tag with the version declared in Directory.Build.props.
+  -->
+  <Target Name="MarkDirtyBuild"
+          BeforeTargets="GetAssemblyAttributes"
+          DependsOnTargets="AddSourceRevisionToInformationalVersion">
+    <Exec Command="git status --porcelain 2&gt;nul"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GitStatusOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_GitStatusExitCode" />
+    </Exec>
+    <PropertyGroup Condition="'$(_GitStatusExitCode)' == '0' and '@(_GitStatusOutput)' != ''">
+      <InformationalVersion>$(InformationalVersion)-dirty</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+
+</Project>
