@@ -365,7 +365,8 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 预期：
 
-- 弹出对话框，说明登录计划任务以最高权限运行，可执行文件必须在 Program Files 内。
+- 弹出对话框，说明登录计划任务以当前用户身份、以该账户可用的最高权限运行，而不是
+  SYSTEM，且可执行文件必须在 Program Files 内。
 - `schtasks /Query /TN NetDiscTray` 退出码非零：没有创建任务。
 - 日志出现 `autostart.path_rejected reason=outside_program_files`、
   `tray.autostart enabled=true outcome=PathRejected`，不出现 `autostart.enabled`。
@@ -396,6 +397,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
   Files 路径，参数为 `--autostart`。XML 中不出现用户名。
 - 第 4 步：托盘静默启动（日志有 `app.start`，没有“已在运行”对话框）。
 - 第 5 步：`autostart.disabled task=NetDiscTray`；第 6 步退出码非零。
+- 变更进行中，`Start with Windows` 与 `Exit` 都是灰的。
 
 记录：XML 中的主体与触发器行、登录是否启动了托盘，以及每次点击后的勾选状态。
 

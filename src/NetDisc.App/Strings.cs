@@ -58,7 +58,7 @@ internal static class Strings
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
     public const string AutostartNeedsProgramFiles =
-        "Start with Windows is unavailable here. The logon task runs with highest privileges, so the executable must be inside Program Files (%ProgramFiles%\\NetDiscTray); a user-writable location would let anything replace the executable and run elevated at the next logon.";
+        "Start with Windows is unavailable here. The logon task runs as you with the highest privileges available to your account - not as SYSTEM - so the executable must be inside Program Files (%ProgramFiles%\\NetDiscTray); a user-writable location would let anything replace the executable and run with your elevated token at the next logon.";
 
     public static string StatusConnected(int adapters) =>
         adapters == 0

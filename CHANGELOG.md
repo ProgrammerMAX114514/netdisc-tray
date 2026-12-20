@@ -55,10 +55,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   exits 0 on success. It requires the tray to be exited first.
 - The Exit command is disabled while a switch runs and the handler refuses a
   queued click, so the process cannot be closed halfway through an operation.
-- `Start with Windows` in the tray menu registers a highest-privilege logon task
-  through `schtasks.exe` and a generated XML document, and removes it when
-  unchecked. The executable must be strictly inside `%ProgramFiles%` or
-  `%ProgramFiles(x86)%`; the task is read back after create and delete.
+- `Start with Windows` in the tray menu registers a logon task through
+  `schtasks.exe` and a generated XML document, and removes it when unchecked.
+  The task runs as the current user (principal named by SID) with the highest
+  privileges available to that user, not as SYSTEM. The executable must be
+  strictly inside `%ProgramFiles%` or `%ProgramFiles(x86)%`; existence is
+  verified after create and delete.
 - Disconnecting is refused inside a Remote Desktop session (`RemoteSessionBlocked`,
   log event `toggle.remote_session_blocked`): nothing is written or touched.
   Reconnect, startup recovery and `--force-enable-all` are always allowed, and

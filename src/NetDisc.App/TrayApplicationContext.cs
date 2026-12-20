@@ -177,6 +177,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _autostartBusy = true;
         _autostartItem.Enabled = false;
+        UpdateExitItem();
 
         try
         {
@@ -221,6 +222,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             if (!_disposed)
             {
                 _autostartItem.Enabled = true;
+                UpdateExitItem();
             }
         }
 
@@ -406,12 +408,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 break;
         }
 
-        // Exit is unavailable while a switch runs. Leaving mid-switch drops the
-        // rest of the operation, and the rollback that would restore it, on the
-        // floor; the next start could recover, but the user would be offline
-        // until then.
-        _exitItem.Enabled = !_switching;
+        UpdateExitItem();
     }
+
+    // Exit is unavailable while a switch or an autostart change runs. Leaving
+    // mid-switch drops the rest of the operation and the rollback that would
+    // restore it; leaving mid-autostart can strand the temporary task XML and
+    // an unverified task.
+    private void UpdateExitItem() => _exitItem.Enabled = !_switching && !_autostartBusy;
 
     private void SetIcon(TrayIconState state) => _icon.Icon = _icons[state];
 
@@ -489,7 +493,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         finally
         {
             _switching = false;
-            _exitItem.Enabled = true;
+            UpdateExitItem();
         }
 
         // Repaint after the dialog closes. ApplyState enables the menu item from
@@ -555,10 +559,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnExit(object? sender, EventArgs e)
     {
-        if (_switching)
+        if (_switching || _autostartBusy)
         {
-            // The menu item is disabled while a switch runs, so this only
-            // catches a click that was already queued when the switch started.
+            // The menu item is disabled while either operation runs, so this
+            // only catches a click that was already queued when it started.
             _log.LogWarning("app.exit_blocked");
             return;
         }

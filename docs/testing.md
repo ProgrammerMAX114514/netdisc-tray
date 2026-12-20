@@ -453,8 +453,9 @@ Steps:
 
 Expected:
 
-- A dialog says the logon task runs with highest privileges and the executable
-  must be inside Program Files.
+- A dialog says the logon task runs as the current user with the highest
+  privileges available to that account, not as SYSTEM, and the executable must
+  be inside Program Files.
 - `schtasks /Query /TN NetDiscTray` exits non-zero: no task was created.
 - The log has `autostart.path_rejected reason=outside_program_files`,
   `tray.autostart enabled=true outcome=PathRejected`, and no `autostart.enabled`.
@@ -489,6 +490,7 @@ Expected:
 - Step 4: the tray starts silently (`app.start` in the log; no "already running"
   dialog).
 - Step 5: `autostart.disabled task=NetDiscTray`; step 6 exits non-zero.
+- While the change is in flight, `Start with Windows` and `Exit` are greyed out.
 
 Record: the XML principal and trigger lines, whether logon started the tray, and
 the check mark state after each click.

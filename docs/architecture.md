@@ -222,20 +222,25 @@ explicit - a disconnection does not survive a restart.
 | Logs | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`, plus `netdisc-yyyyMMdd.1.log` once the daily file passes 1 MiB |
 | Installation | `%ProgramFiles%\NetDiscTray` |
 
-The installation path is fixed because a scheduled task that runs with highest
-privileges must not point at a user-writable directory.
+The installation path is fixed because a scheduled task that runs as the user
+with the highest privileges available must not point at a user-writable
+directory.
 
 The logon task is named `NetDiscTray` in Task Scheduler. `AutostartManager`
 writes the task XML to a temporary file under `%LOCALAPPDATA%\NetDiscTray`,
 runs `schtasks.exe /Create /TN NetDiscTray /XML <file> /F`, and deletes the file
 in the same call. The task runs the current executable with `--autostart` at
-logon, as the current user (named by SID in the XML) with the highest available
-privilege, `InteractiveToken`, `IgnoreNew`, no battery exclusions and no
+logon, as the current user (named by SID in the XML) with `RunLevel`
+`HighestAvailable` - the highest privileges available to that user, not SYSTEM.
+The task also uses `InteractiveToken`, `IgnoreNew`, no battery exclusions and no
 execution time limit. Before registering, `ExecutablePathPolicy` requires a
 fully qualified `.exe` strictly inside `%ProgramFiles%` or
-`%ProgramFiles(x86)%`: a highest-privilege task pointing at a user-writable
-directory would be a privilege escalation. Create and delete are both verified
-by reading the task back through `/Query`.
+`%ProgramFiles(x86)%`: a task running with the user's elevated token pointed at
+a user-writable directory would let anything replace the executable and run
+with that token at the next logon. The menu item is disabled while a change
+runs, and Exit is disabled for the same period. Create and delete are confirmed
+by re-reading the task's existence through `/Query`; the task definition itself
+is not parsed back.
 
 ## Threading
 

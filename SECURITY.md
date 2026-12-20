@@ -57,17 +57,23 @@ limitation is stated in `README.md` as well.
 
 The `Start with Windows` menu item registers a logon task named `NetDiscTray`
 through `schtasks.exe` with a generated XML document: the current executable
-runs at logon with `--autostart`, as the user named by SID in the XML, with the
-highest available privilege, `InteractiveToken`, `IgnoreNew` and no execution
-time limit. Before anything is written, the executable path must pass
-`ExecutablePathPolicy`: a fully qualified `.exe` strictly inside
-`%ProgramFiles%` or `%ProgramFiles(x86)%`. User profiles, temporary directories
-and removable drives are rejected, because a highest-privilege task pointed at a
-user-writable location would let anything replace the executable and run
-elevated at the next logon. The XML is written to a temporary file under
-`%LOCALAPPDATA%\NetDiscTray` and deleted in the same call. Create and delete are
-both verified by reading the task back through `schtasks /Query`; the exit code
-alone is not trusted. Unchecking the item deletes the task.
+runs at logon with `--autostart`, as the current user named by SID in the XML,
+with `RunLevel` `HighestAvailable` - the highest privileges available to that
+user, not SYSTEM. A SYSTEM task would need a different principal, and Windows
+ignores `RunLevel` for SYSTEM, LocalService and NetworkService. The task also
+uses `InteractiveToken`, `IgnoreNew` and no execution time limit. Registration
+itself needs an elevated process; a standard user cannot register the task.
+Before anything is written, the executable path must pass `ExecutablePathPolicy`:
+a fully qualified `.exe` strictly inside `%ProgramFiles%` or
+`%ProgramFiles(x86)%`. User profiles, temporary directories and removable drives
+are rejected, because a task running with the user's elevated token is only as
+strong as the file it launches: anything able to replace the executable would
+run elsewhere with that token at the next logon. The XML is written to a
+temporary file under `%LOCALAPPDATA%\NetDiscTray` and deleted in the same call.
+Create and delete are confirmed by re-reading the task's existence through
+`schtasks /Query`; the task definition is not parsed back, and a task with the
+same name that already exists is reported as enabled. Unchecking the item
+deletes the task.
 
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an

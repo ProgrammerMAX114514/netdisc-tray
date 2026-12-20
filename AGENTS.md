@@ -23,8 +23,9 @@ and clears the journal once all are verified; the Exit command is disabled while
 a switch runs. A disconnect is refused inside a Remote Desktop session, with
 `--allow-remote` as the explicit override; reconnect, startup recovery and the
 forced enable are never refused. `Start with Windows` in the menu registers or
-removes the highest-privilege logon task through `schtasks.exe` and an XML
-document, accepting only an executable inside Program Files. Never describe
+removes the logon task through `schtasks.exe` and an XML document; the task runs
+as the current user with the highest privileges available to that user (not
+SYSTEM), and only accepts an executable inside Program Files. Never describe
 planned behaviour in the present tense, in code comments, README, `SECURITY.md`
 or a pull request body.
 

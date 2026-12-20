@@ -69,10 +69,13 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   state; an adapter enabled outside the tool or unplugged drops the journal and
   returns the icon to connected. The refresh never changes an adapter.
 - **Starts with Windows on request.** The menu's `Start with Windows` check box
-  registers a highest-privilege logon task that runs `NetDiscTray.exe --autostart`;
-  unchecking it deletes the task. Only an executable inside Program Files is
-  accepted, because a highest-privilege task pointing at a user-writable
-  directory would be a privilege escalation.
+  registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
+  current user (named by SID, not by user name) with the highest privileges
+  available to that user - not as SYSTEM, which would need a different
+  principal; unchecking deletes the task. Only an executable inside Program
+  Files is accepted, because a task elevated to the user's token pointing at a
+  user-writable directory would let anything replace the executable and run
+  elevated at the next logon.
 - **Keeps a log without personal data.** Timestamps, event names, adapter names
   and counts; no MAC address, SSID, IP address, host name or user name.
 - **Diagnostics never change state.** The selftest is read-only and safe on a CI
@@ -162,7 +165,7 @@ The classification table and switch sequence are in
 
 No installer exists yet: the executable runs from wherever it is placed.
 `Start with Windows` in the tray menu is the first piece of installation and
-registers the highest-privilege logon task itself. It refuses any executable
+registers the logon task itself. It refuses any executable
 outside Program Files, so copy the published `NetDiscTray.exe` to
 `%ProgramFiles%\NetDiscTray` before using it. A fixed install layout and an
 uninstaller are planned.
@@ -171,8 +174,9 @@ uninstaller are planned.
 
 Read [SECURITY.md](SECURITY.md) before reporting a problem: report privately
 through the Security tab, never in a public issue. The logon task registered by
-`Start with Windows` runs with highest privileges and only accepts an executable
-inside Program Files. There is no telemetry and no auto-update.
+`Start with Windows` runs as the current user with the highest privileges
+available to that user, not as SYSTEM, and only accepts an executable inside
+Program Files. There is no telemetry and no auto-update.
 
 Antivirus software may flag a build; the assessment, how to verify a binary and
 what actually helps are in
