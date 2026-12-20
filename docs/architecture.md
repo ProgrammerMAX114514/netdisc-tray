@@ -158,6 +158,12 @@ it is about to invalidate. The Exit command is disabled while a switch runs, and
 its handler refuses a click that was already queued, because exiting mid-switch
 would drop the rest of the operation and the rollback that would restore it.
 
+The menu also carries a checkable `Start with Windows` item. It is not part of
+the coordinator state: its check mark comes from `schtasks /Query` at start and
+after every change, and the item is disabled while a change runs. A failure
+opens a dialog; a rejected path explains that the executable must be inside
+Program Files. The task itself is described under Paths.
+
 ## Following the machine
 
 The tray state is not only the result of the last request. Windows raises
@@ -218,6 +224,18 @@ explicit - a disconnection does not survive a restart.
 
 The installation path is fixed because a scheduled task that runs with highest
 privileges must not point at a user-writable directory.
+
+The logon task is named `NetDiscTray` in Task Scheduler. `AutostartManager`
+writes the task XML to a temporary file under `%LOCALAPPDATA%\NetDiscTray`,
+runs `schtasks.exe /Create /TN NetDiscTray /XML <file> /F`, and deletes the file
+in the same call. The task runs the current executable with `--autostart` at
+logon, as the current user (named by SID in the XML) with the highest available
+privilege, `InteractiveToken`, `IgnoreNew`, no battery exclusions and no
+execution time limit. Before registering, `ExecutablePathPolicy` requires a
+fully qualified `.exe` strictly inside `%ProgramFiles%` or
+`%ProgramFiles(x86)%`: a highest-privilege task pointing at a user-writable
+directory would be a privilege escalation. Create and delete are both verified
+by reading the task back through `/Query`.
 
 ## Threading
 
