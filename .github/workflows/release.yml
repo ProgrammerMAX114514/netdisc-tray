@@ -43,8 +43,10 @@ jobs:
       - name: Resolve the tag
         id: version
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
+          $tag = $env:INPUT_TAG
           if ([string]::IsNullOrWhiteSpace($tag)) { $tag = $env:GITHUB_REF_NAME }
           if ([string]::IsNullOrWhiteSpace($tag)) { throw "No tag to release." }
           Write-Host "releasing $tag"
@@ -87,8 +89,10 @@ jobs:
       # binary disagree.
       - name: Verify the tag against the built version
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          $tag = "${{ steps.version.outputs.tag }}"
+          $tag = $env:RELEASE_TAG
           $props = Get-Content Directory.Build.props -Raw
           $match = [regex]::Match($props, '<Version>([^<]+)</Version>')
           if (-not $match.Success) { throw "Directory.Build.props has no <Version> element." }
@@ -128,8 +132,10 @@ jobs:
       - name: Pick the release notes
         id: notes
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          $tag = "${{ steps.version.outputs.tag }}"
+          $tag = $env:RELEASE_TAG
           $notes = ".github/release-notes/$tag.md"
           if (-not (Test-Path $notes)) {
             $notes = Join-Path $env:RUNNER_TEMP "notes.md"
@@ -149,7 +155,7 @@ jobs:
           $index = [array]::IndexOf($tags, $tag)
           if ($index -ge 0 -and $index -lt ($tags.Count - 1)) {
             $previous = $tags[$index + 1]
-            $changelog = "**Full Changelog**: ${{ github.server_url }}/${{ github.repository }}/compare/$previous...$tag"
+            $changelog = "**Full Changelog**: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/compare/$previous...$tag"
             $lines = @(Get-Content $notes)
             $packageLine = $null
             for ($i = 0; $i -lt $lines.Count; $i++) {
