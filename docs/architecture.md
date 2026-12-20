@@ -4,8 +4,8 @@
 
 ```
 NetDisc.App (WinForms, requireAdministrator)
-    tray icon, menu, single instance guard, startup reconciliation,
-    switch command
+    tray icon, menu (switch, Start with Windows, log folder, About, Exit),
+    single instance guard, startup reconciliation, switch command, AboutForm
         |
         v
 NetDisc.Core (no WinForms)
@@ -14,9 +14,11 @@ NetDisc.Core (no WinForms)
     Processes   ProcessRunner
     State       StateDocument, StateJournal
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
-                ToggleState, ToggleCoordinator
+                ToggleState, ToggleCoordinator, SessionProbe
+    Autostart   AutostartManager, ExecutablePathPolicy, LogonTaskXml
     Logging     IAppLog, FileAppLog
     Diagnostics SelfTestRunner
+    ProductInfo version formatting and repository URL
 ```
 
 `NetDisc.Core` is a separate project so that every decision can be unit tested
@@ -260,6 +262,32 @@ changed, so the thirty second poll does not rewrite the same three controls.
 Enumeration and switching run on worker threads. Results reach the controls
 through the Windows Forms synchronization context captured on the first idle
 callback, so no control is written from a worker.
+
+## Build version and About
+
+`<Version>` in `Directory.Build.props` is the single source of truth: assembly
+metadata, the About dialog and the release workflow check all read it.
+`Directory.Build.targets` appends `-dirty` to the informational version when
+`git status --porcelain` reports uncommitted changes, so a local build can be
+told apart from one built from a clean checkout. `ProductInfo.FormatVersion`
+removes the `+<commit>` suffix and moves a trailing `-dirty` onto the display
+version (`0.1.0-beta` or `0.1.0-beta-dirty`).
+
+The tray's `About` item opens `AboutForm` with that version and a clickable link
+to `ProductInfo.RepositoryUrl`. The link is opened through
+`TrayApplicationContext.TryStartShell`, the same shell launch site used for the
+log directory, so the application still has exactly two process start sites.
+
+## Release gate
+
+`.github/workflows/release.yml` builds a tagged version, verifies that the tag,
+`<Version>` and the published executable's `ProductVersion` agree, packages the
+single file with `LICENSE`, `NOTICE` and both READMEs, and runs
+`tools/vt_scan.py` before creating the GitHub release. The scan reads the
+repository secret `VT_API_KEY`, accepts detections only from engines recorded in
+`tools/vt-allowlist.json`, and blocks publication on any other malicious or
+suspicious verdict. The release process and the local scan command are in
+`docs/development.md`.
 
 ## Text policy
 

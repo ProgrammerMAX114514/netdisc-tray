@@ -27,8 +27,8 @@ removes the logon task through `schtasks.exe` and an XML document; the task runs
 as the current user with the highest privileges available to that user (not
 SYSTEM), and only accepts an executable inside Program Files. `About` shows the
 build version and the repository link. Release artifacts pass a VirusTotal gate
-(`tools/vt_scan.py` with `tools/vt-allowlist.json`) before publication. Never describe
-planned behaviour in the present tense, in code comments, README, `SECURITY.md`
+(`tools/vt_scan.py` with `tools/vt-allowlist.json`) before publication. Never
+describe planned behaviour in the present tense, in code comments, README, `SECURITY.md`
 or a pull request body.
 
 ## Non-negotiable design rules
@@ -67,9 +67,10 @@ makes a test pass.
    and stops there.
 7. **Processes are started in exactly two places, always with an argument list.**
    `TrayApplicationContext.TryStartShell` opens the log directory and the About
-   dialog's repository link through the shell, and `ProcessRunner` runs the switching tools (`netsh.exe` and, as an
-   enable fallback, `pnputil.exe`) and `schtasks.exe` for the logon task. Do not
-   add a third site and never concatenate a command line.
+   dialog's repository link through the shell. `ProcessRunner` runs the
+   switching tools (`netsh.exe` and, as an enable fallback, `pnputil.exe`) and
+   `schtasks.exe` for the logon task. Do not add a third site and never
+   concatenate a command line.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
    files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
    newline, no trailing whitespace and LF line endings, so a "just add a Chinese

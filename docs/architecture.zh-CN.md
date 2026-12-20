@@ -4,7 +4,8 @@
 
 ```
 NetDisc.App（WinForms，requireAdministrator）
-    托盘图标、菜单、单实例守卫、启动对账、切换命令
+    托盘图标、菜单（切换、Start with Windows、日志目录、About、Exit）、
+    单实例守卫、启动对账、切换命令、AboutForm
         |
         v
 NetDisc.Core（不引用 WinForms）
@@ -13,9 +14,11 @@ NetDisc.Core（不引用 WinForms）
     Processes   ProcessRunner
     State       StateDocument、StateJournal
     Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
-                ToggleState、ToggleCoordinator
+                ToggleState、ToggleCoordinator、SessionProbe
+    Autostart   AutostartManager、ExecutablePathPolicy、LogonTaskXml
     Logging     IAppLog、FileAppLog
     Diagnostics SelfTestRunner
+    ProductInfo 版本文本格式化与仓库 URL
 ```
 
 `NetDisc.Core` 单独成项目，使每个判定都能脱离消息循环、脱离真实网络做单元测试。
@@ -201,6 +204,27 @@ UI 线程独占托盘图标、菜单与轮询定时器。切换逻辑在协调�
 
 枚举与切换跑在工作线程上；结果通过首次空闲回调捕获的 WinForms 同步上下文回到控件，
 工作线程不直接写控件。
+
+## 构建版本与 About
+
+`Directory.Build.props` 中的 `<Version>` 是唯一的版本来源：程序集元数据、About
+对话框与发布工作流的校验都读取它。工作区有未提交改动时（`git status --porcelain`
+非空），`Directory.Build.targets` 会在信息版本后追加 `-dirty`，以便区分本地构建与
+干净检出；`ProductInfo.FormatVersion` 去掉 `+<commit>` 后缀，并把末尾的 `-dirty`
+移到显示版本上（`0.1.0-beta` 或 `0.1.0-beta-dirty`）。
+
+托盘菜单的 `About` 打开 `AboutForm`，显示该版本与指向
+`ProductInfo.RepositoryUrl` 的可点击链接。链接经
+`TrayApplicationContext.TryStartShell` 打开，与日志目录共用同一个 shell 启动点，
+应用因此仍然只有两个进程启动点。
+
+## 发布门禁
+
+`.github/workflows/release.yml` 构建带标签的版本，校验标签、`<Version>` 与发布
+可执行文件的 `ProductVersion` 一致，把单文件与 `LICENSE`、`NOTICE`、两份 README
+一起打包，并在创建 GitHub Release 前运行 `tools/vt_scan.py`。扫描读取仓库 Secret
+`VT_API_KEY`，只接受 `tools/vt-allowlist.json` 中记录的引擎的检出，其他任何恶意
+或可疑判定都阻止发布。发布流程与本地扫描命令见 `docs/development.zh-CN.md`。
 
 ## 文本策略
 

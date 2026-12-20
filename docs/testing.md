@@ -199,8 +199,8 @@ Steps:
 
 1. Disconnect with TC-05.
 2. Restart Windows normally.
-3. Sign in, then start the executable. Automatic start at logon is not
-   implemented yet, so this is a manual step.
+3. Sign in, then start the executable. `Start with Windows` exists but is not
+   yet verified on hardware (TC-23); unless it is enabled, this is a manual step.
 4. Repeat TC-05 and TC-07 once more to confirm the engine still works after the
    restart.
 

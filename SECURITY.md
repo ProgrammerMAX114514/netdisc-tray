@@ -99,6 +99,12 @@ One asymmetry is worth stating plainly: the executable manifest requests
 administrator rights, so the process runs with a high integrity token at all
 times. That elevation is what lets the menu command disable a device.
 
+The `About` menu item opens a dialog with the build version from the assembly
+informational version (the single source is `<Version>` in
+`Directory.Build.props`) and a clickable link to the repository. The link opens
+through the same shell start site as the log directory. A local build from a
+working tree with uncommitted changes shows the version with a `-dirty` suffix.
+
 The realistic failure modes are a wrong classification (an adapter disabled that
 should have been left alone), a switch that fails halfway, and a journal that
 cannot be written. The last two are handled: rollback restores the adapters
@@ -110,10 +116,11 @@ adapter.
 
 ## Planned safeguards, not in force yet
 
-None at present. The logon task safeguard that was listed here is in the tree
-and described above. The planned work that remains - an installer and the
-release pipeline - does not change the guarantees stated in this file; the
-status table in `README.md` tracks it.
+None at present. The logon task safeguard, the remote-session refusal and the
+release pipeline that were listed here are in the tree and described above.
+The planned work that remains - an installer and an uninstaller - does not
+change the guarantees stated in this file; the status table in `README.md`
+tracks it.
 
 ## Design boundaries
 
@@ -126,16 +133,18 @@ Intentional properties of the current code:
   folder path. It does not record a MAC address, SSID, IP address, host name or
   user name. Classification reasons appear in the diagnostic report, not the log.
 - A global mutex enforces one instance.
-- Binaries are unsigned today. When releases exist, each will publish a SHA-256
-  and the release notes will explain how to verify it.
+- Binaries are unsigned today. Each release publishes `SHA256SUMS.txt` for the
+  zip and is scanned on VirusTotal before the GitHub release is created; see
+  Release gate above. The release notes explain how to verify the archive.
 
 ## Antivirus false positives
 
-A tool of this shape is a hard case for heuristic scanners, and one detection is
-already recorded. A single vendor's verdict is not evidence of a problem, and
+A tool of this shape is a hard case for heuristic scanners, and two cases are
+recorded: a test assembly detected by Huorong and the release executable
+detected by SecureAge APEX. A single vendor's verdict is not evidence of a problem, and
 this file's word is not evidence against it. Verify independently.
 
-### The recorded case
+### Test assembly case
 
 | Field | Value |
 | --- | --- |
@@ -232,7 +241,8 @@ Reporting the detection to the vendor as a false positive, with the VirusTotal
 link attached, can remove it for every user. This project does not wait for that
 before releasing: a reviewed entry in `tools/vt-allowlist.json` records each
 accepted engine with its reason, and every other detection still blocks the
-release. The recorded case, SecureAge APEX, is the only allowlisted entry. Adding the specific file or directory to a scanner's allow list is a
+release. The recorded case, SecureAge APEX, is the only allowlisted entry.
+Adding the specific file or directory to a scanner's allow list is a
 reasonable workaround for a build directory you control.
 
 Turning the scanner off, or excluding a whole drive, is not a workaround. The
