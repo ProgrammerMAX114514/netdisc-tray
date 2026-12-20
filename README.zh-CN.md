@@ -40,7 +40,7 @@ Wi-Fi 恢复时需要重新关联。
 | 远程桌面会话中拒绝断网、`--allow-remote` 覆盖 | 已实现，尚未在真机验证 |
 | 显式重置：`--force-enable-all` | 已实现，尚未在真机验证 |
 | 通过计划任务开机自启 | 已实现，尚未在真机验证 |
-| 发布流水线与签名标签 | 计划中 |
+| tag 触发的发布工作流 | 已实现；标签由人工签名，尚未推送 |
 
 其余真机用例见 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
@@ -79,8 +79,6 @@ NetDiscTray.exe --allow-remote       # 启动托盘，允许在远程会话中�
 
 切换进行中退出命令不可用。不使用托盘时的恢复方式见
 [docs/testing.zh-CN.md](docs/testing.zh-CN.md#托盘不可用时如何恢复)。
-
-后续：发布流水线。
 
 ## 系统要求
 

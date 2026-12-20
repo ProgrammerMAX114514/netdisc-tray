@@ -45,7 +45,7 @@ same request through the same path.
 | Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
-| Release pipeline and signed tag | planned |
+| Release workflow, tag-triggered | implemented; tags are signed by hand and not pushed yet |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 
@@ -94,8 +94,6 @@ NetDiscTray.exe --allow-remote       # start the tray, allowing disconnect in a 
 The Exit command is disabled while a switch runs. See
 [docs/testing.md](docs/testing.md#recovering-without-the-tray) for restoring
 adapters without the tray.
-
-Planned: the release pipeline.
 
 ## Requirements
 

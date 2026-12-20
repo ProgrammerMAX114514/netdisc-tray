@@ -28,6 +28,29 @@ so analyzer findings fail the build locally as well as in CI. Do not lower the
 level to get a change through; fix the finding or suppress it at the narrowest
 scope with a written reason.
 
+## Releasing
+
+Releases are cut from a signed version tag, not from a branch:
+
+1. Bump `<Version>` in `Directory.Build.props` (for example `0.1.0` or
+   `0.2.0-beta`).
+2. Optionally write release notes at `.github/release-notes/<tag>.md`, with a
+   `Package:` line such as ``Package: `netdisc-tray.win64.zip` ``. The workflow
+   inserts a "Full Changelog" comparison link after that line. Without the file
+   a minimal note is generated.
+3. Create a signed tag with `git tag -s <tag> -m "<message>"`, verify it with
+   `git tag -v <tag>`, and push it: `git push origin <tag>`.
+
+Pushing a tag that matches `[0-9]*` runs `.github/workflows/release.yml`. The
+workflow checks out the tag, builds, runs the unit tests, publishes the default
+framework-dependent single file and refuses to publish unless the tag, the
+`<Version>` in `Directory.Build.props` and the `ProductVersion` reported by
+`NetDiscTray.exe` agree. It then packs `NetDiscTray.exe`, `LICENSE`, `NOTICE`,
+`README.md` and `README.zh-CN.md` into `netdisc-tray.win64.zip`, writes
+`SHA256SUMS.txt` and creates the GitHub release. A tag containing `-` is marked
+as a prerelease. The workflow can also be dispatched by hand with an existing
+tag.
+
 ## Text rules
 
 - Every tracked file is ASCII, unless its file name contains `.zh`.
@@ -61,6 +84,9 @@ gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message
 Commit SHA pins are not used. Dependabot is disabled because its commits cannot
 carry a GPG signature, so a SHA pin would decay without any update path; a major
 tag keeps patch releases flowing while staying reviewable in the diff.
+
+The release workflow additionally uses `action-gh-release` v3 to create the
+GitHub release.
 
 ## Diagnostics
 
@@ -122,6 +148,7 @@ decoration. Where each piece lives:
 | Pull request checklist | `.github/PULL_REQUEST_TEMPLATE.md` |
 | Issue forms | `.github/ISSUE_TEMPLATE/*.yml`, with `config.yml` holding the contact links and `blank_issues_enabled` |
 | Release note categories | `.github/release.yml`, keyed on pull request labels |
+| Release notes per tag | `.github/release-notes/<tag>.md`, optional |
 | Review assignment | `.github/CODEOWNERS` |
 | Merge policy | merge commits only, squash and rebase disabled, branch deleted after merge |
 

@@ -25,6 +25,24 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 本地与 CI 都会让构建失败。不要为通过检查而降低分析级别；修掉告警，或在最小范围
 内抑制并写明理由。
 
+## 发布
+
+发布由签名的版本标签触发，而不是从分支直接发布：
+
+1. 修改 `Directory.Build.props` 里的 `<Version>`（例如 `0.1.0` 或 `0.2.0-beta`）。
+2. 可选：在 `.github/release-notes/<tag>.md` 写发布说明，内含一行
+   `Package:`（如 ``Package: `netdisc-tray.win64.zip` ``）。工作流会在该行后插入
+   "Full Changelog" 对比链接；没有该文件时生成最小说明。
+3. 用 `git tag -s <tag> -m "<说明>"` 创建签名标签，用 `git tag -v <tag>` 校验后
+   再推送：`git push origin <tag>`。
+
+推送匹配 `[0-9]*` 的标签会触发 `.github/workflows/release.yml`：检出该标签，
+构建、运行单元测试、发布默认的依赖框架单文件，并且只有在标签、`Directory.Build.props`
+中的 `<Version>` 与 `NetDiscTray.exe` 的 `ProductVersion` 三者一致时才允许发布。
+随后把 `NetDiscTray.exe`、`LICENSE`、`NOTICE`、`README.md`、`README.zh-CN.md`
+打包为 `netdisc-tray.win64.zip`，生成 `SHA256SUMS.txt`，并创建 GitHub Release。
+标签中带 `-` 的标记为预发布。也可以用已有标签手工触发该工作流。
+
 ## 文本规则
 
 - 所有入库文件为 ASCII，文件名包含 `.zh` 的除外。
@@ -55,6 +73,8 @@ gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message
 不使用 commit SHA 固定。仓库禁用了 Dependabot（其提交无法附带 GPG 签名），SHA 固定
 只会随时间腐化而没有更新通道；主版本标签既能让补丁版本持续进入，又能在 diff 中
 接受审核。
+
+发布工作流另外使用 `action-gh-release` v3 创建 GitHub Release。
 
 ## 诊断
 
@@ -110,6 +130,7 @@ dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 | 拉取请求检查清单 | `.github/PULL_REQUEST_TEMPLATE.md` |
 | Issue 表单 | `.github/ISSUE_TEMPLATE/*.yml`，其中 `config.yml` 管外链与 `blank_issues_enabled` |
 | 发布说明分类 | `.github/release.yml`，按拉取请求标签分组 |
+| 每个标签的发布说明 | `.github/release-notes/<tag>.md`，可选 |
 | 审核指派 | `.github/CODEOWNERS` |
 | 合并策略 | 仅合并提交；关闭 squash 与 rebase；合并后删除分支 |
 
