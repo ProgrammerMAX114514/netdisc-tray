@@ -48,7 +48,15 @@ internal static class Strings
 
     public const string MenuStartWithWindows = "Start with Windows";
 
+    public const string MenuAbout = "About";
+
     public const string MenuExit = "Exit";
+
+    public const string AboutTitle = "About NetDisc Tray";
+
+    public const string AboutClose = "OK";
+
+    public const string UnknownVersion = "unknown";
 
     public const string AlreadyRunning = "NetDisc Tray is already running.";
 
@@ -64,6 +72,9 @@ internal static class Strings
         adapters == 0
             ? "Status: connected (no adapters)"
             : string.Create(CultureInfo.InvariantCulture, $"Status: connected ({adapters} adapters)");
+
+    public static string AboutVersion(string version) =>
+        string.Create(CultureInfo.InvariantCulture, $"Version {version}");
 
     public static string TooltipConnected(int adapters) =>
         adapters == 0

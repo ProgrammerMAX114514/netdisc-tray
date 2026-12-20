@@ -64,8 +64,8 @@ makes a test pass.
    journal records the connection name, the interface id and the PnP device id,
    and stops there.
 7. **Processes are started in exactly two places, always with an argument list.**
-   `TrayApplicationContext.TryStartShell` opens the log directory through the
-   shell, and `ProcessRunner` runs the switching tools (`netsh.exe` and, as an
+   `TrayApplicationContext.TryStartShell` opens the log directory and the About
+   dialog's repository link through the shell, and `ProcessRunner` runs the switching tools (`netsh.exe` and, as an
    enable fallback, `pnputil.exe`) and `schtasks.exe` for the logon task. Do not
    add a third site and never concatenate a command line.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except

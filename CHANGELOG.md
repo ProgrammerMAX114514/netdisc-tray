@@ -61,6 +61,10 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   privileges available to that user, not as SYSTEM. The executable must be
   strictly inside `%ProgramFiles%` or `%ProgramFiles(x86)%`; existence is
   verified after create and delete.
+- `About` in the tray menu shows the build version and a clickable GitHub link.
+  The version lives in `Directory.Build.props` as the single source of truth for
+  assembly metadata, the dialog and the release workflow; a local build from a
+  working tree with uncommitted changes appends `-dirty` to the display version.
 - Release workflow (`.github/workflows/release.yml`): pushing a signed version
   tag builds and tests the tree, publishes the default framework-dependent
   single file, refuses to publish unless the tag, the `<Version>` in

@@ -81,7 +81,7 @@ internal static class Program
 
             log.LogInfo(
                 "app.start",
-                ("version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown"),
+                ("version", AppInfo.Version),
                 ("remote_session", sessionProbe.IsRemoteSession),
                 ("allow_remote", allowRemote));
 

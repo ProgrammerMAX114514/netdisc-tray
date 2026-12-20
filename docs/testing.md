@@ -30,7 +30,7 @@ state.
 
 ## Order of the cases
 
-Cases TC-01 to TC-04 are read-only and can run in any order. TC-05 takes the
+Cases TC-01 to TC-04 and TC-24 are read-only and can run in any order. TC-05 takes the
 machine offline; TC-06 to TC-09, TC-15, TC-17, TC-18 and TC-19 depend on it, so
 run them after it and before reconnecting. TC-20 starts with at least one
 disabled physical adapter and the tray exited. TC-21 requires starting the tray
@@ -86,7 +86,7 @@ Expected:
   enabled physical adapters.
 - The menu contains, from top to bottom: a greyed status line reading
   `Status: connected (<N> adapters)`, `Disconnect`, a separator,
-  `Open log folder`, `Exit`.
+  `Start with Windows`, `Open log folder`, `About`, `Exit`.
 - `Disconnect` is enabled and clickable.
 - The log contains `app.start` followed by `catalog.snapshot` with
   `adapters=` and `physical_enabled=`.
@@ -494,6 +494,27 @@ Expected:
 
 Record: the XML principal and trigger lines, whether logon started the tray, and
 the check mark state after each click.
+
+### TC-24 About dialog
+
+Steps:
+
+1. Right-click the tray icon and choose `About`.
+2. Read the version line and click the GitHub link.
+3. Close the dialog with `OK`.
+
+Expected:
+
+- A dialog titled `About NetDisc Tray` shows `NetDisc Tray`, a `Version <text>`
+  line and the link `https://github.com/ProgrammerMAX114514/netdisc-tray`.
+- `<text>` matches the `<Version>` in `Directory.Build.props` (for example
+  `0.1.0-beta`); a local build from a working tree with uncommitted changes
+  shows `0.1.0-beta-dirty` instead.
+- Clicking the link opens the repository in the default browser; if the shell
+  cannot open it, the log gains `shell.open_failed`.
+- No adapter, journal or state file changes.
+
+Record: the exact version text and whether the link opened.
 
 ## Recovering without the tray
 

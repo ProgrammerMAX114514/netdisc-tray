@@ -21,7 +21,7 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 ## 用例顺序
 
-TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
 
 ## 用例
 
@@ -63,7 +63,7 @@ TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 �
 
 - 一秒内出现一个托盘图标：绿色圆底、白色对勾。
 - 提示文字为 `NetDisc: connected, <N> adapters`，N 是已启用的物理网卡数。
-- 菜单从上到下依次是：灰色不可点的状态行 `Status: connected (<N> adapters)`、`Disconnect`、一条分隔线、`Open log folder`、`Exit`。
+- 菜单从上到下依次是：灰色不可点的状态行 `Status: connected (<N> adapters)`、`Disconnect`、一条分隔线、`Start with Windows`、`Open log folder`、`About`、`Exit`。
 - `Disconnect` 处于可用状态。
 - 日志中出现 `app.start`，随后是 `catalog.snapshot`，带 `adapters=` 与 `physical_enabled=`。
 
@@ -400,6 +400,25 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 变更进行中，`Start with Windows` 与 `Exit` 都是灰的。
 
 记录：XML 中的主体与触发器行、登录是否启动了托盘，以及每次点击后的勾选状态。
+
+### TC-24 About 对话框
+
+步骤：
+
+1. 右键托盘图标，选择 `About`。
+2. 查看版本行，点击 GitHub 链接。
+3. 点击 `OK` 关闭对话框。
+
+预期：
+
+- 标题为 `About NetDisc Tray` 的对话框显示 `NetDisc Tray`、`Version <文本>` 行与链接
+  `https://github.com/ProgrammerMAX114514/netdisc-tray`。
+- `<文本>` 与 `Directory.Build.props` 中的 `<Version>` 一致（例如 `0.1.0-beta`）；
+  工作区有未提交改动时，本地构建显示 `0.1.0-beta-dirty`。
+- 点击链接用默认浏览器打开仓库；shell 无法打开时日志出现 `shell.open_failed`。
+- 网卡、状态日志与状态文件均不改变。
+
+记录：版本行的确切文字，以及链接是否成功打开。
 
 ## 托盘不可用时如何恢复
 

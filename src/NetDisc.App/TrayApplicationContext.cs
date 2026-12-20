@@ -89,6 +89,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_autostartItem);
         _menu.Items.Add(Strings.MenuOpenLogFolder, null, OnOpenLogFolder);
+        _menu.Items.Add(Strings.MenuAbout, null, OnAboutClick);
         _menu.Items.Add(_exitItem);
 
         _icon = new NotifyIcon
@@ -541,19 +542,30 @@ internal sealed class TrayApplicationContext : ApplicationContext
         TryStartShell(AppPaths.LogDirectory);
     }
 
-    private void TryStartShell(string path)
+    private void OnAboutClick(object? sender, EventArgs e)
+    {
+        using var form = new AboutForm(AppInfo.Version, TryStartShell);
+        form.ShowDialog();
+    }
+
+    /// <summary>
+    /// Opens a folder or URL through the shell. This is the only shell launch
+    /// site in the application; everything it opens comes from a constant or
+    /// from <see cref="AppPaths"/>.
+    /// </summary>
+    private void TryStartShell(string target)
     {
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = path,
+                FileName = target,
                 UseShellExecute = true,
             });
         }
         catch (Exception exception)
         {
-            _log.LogError("shell.open_failed", exception, ("path", path));
+            _log.LogError("shell.open_failed", exception, ("path", target));
         }
     }
 

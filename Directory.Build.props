@@ -9,7 +9,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
-    <Version>0.1.0</Version>
+    <!-- Single source of truth for the product version: assembly metadata,
+         the About dialog and the release workflow tag check all read it. -->
+    <Version>0.1.0-beta</Version>
     <Authors>netdisc-tray contributors</Authors>
     <Product>NetDisc Tray</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
