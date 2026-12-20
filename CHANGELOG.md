@@ -7,6 +7,8 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+## [0.1.0-beta] - 2026-12-20
+
 ### Changed
 
 - Publish defaults to a framework-dependent single file of about 0.6 MB that
@@ -115,7 +117,3 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 - An adapter that disappeared before the rollback is no longer treated as a
   failed restore, so an unplugged USB adapter cannot pin the state at `Faulted`.
 
-## [0.1.0]
-
-Not released yet. The first tag will carry the features listed under
-`Unreleased`, once switching is verified on hardware.

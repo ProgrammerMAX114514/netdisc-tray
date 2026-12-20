@@ -65,6 +65,11 @@ environment:
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 ```
 
+The repository secret `VT_API_KEY` is configured. The allowlist currently holds
+only SecureAge APEX. The first release, `0.1.0-beta`, passed the gate with that
+allowlisted detection and 68 clean engines (report for hash
+`c5d7df59744d56153620963434e7cc93ef6656196aa1395170b2df93cf39df7c`).
+
 The `<Version>` value in `Directory.Build.props` is the single source of truth:
 assembly metadata, the About dialog and the release workflow all read it. A
 local build from a working tree with uncommitted changes carries
