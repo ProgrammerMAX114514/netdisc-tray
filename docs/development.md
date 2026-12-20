@@ -59,11 +59,14 @@ suspicious verdict fails the job so no release is created. The JSON report is
 uploaded as the `virustotal-report` artifact and written to the job summary.
 The scan reads the repository secret `VT_API_KEY`; when the secret is missing
 the job fails closed. Locally the same check runs with the key in the
-environment:/n/n```
+environment:
+
+```
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 ```
 
-The `<Version>` value in `Directory.Build.props` is the single source of truth:/nassembly metadata, the About dialog and the release workflow all read it. A
+The `<Version>` value in `Directory.Build.props` is the single source of truth:
+assembly metadata, the About dialog and the release workflow all read it. A
 local build from a working tree with uncommitted changes carries
 `+<commit>-dirty` in its informational version; the About dialog shows the
 version with a trailing `-dirty`, and the release check still compares only the

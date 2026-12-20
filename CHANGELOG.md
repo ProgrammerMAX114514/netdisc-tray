@@ -61,7 +61,8 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   privileges available to that user, not as SYSTEM. The executable must be
   strictly inside `%ProgramFiles%` or `%ProgramFiles(x86)%`; existence is
   verified after create and delete.
-- Release workflow now runs a VirusTotal gate before creating the GitHub release:/n  `tools/vt_scan.py` uploads the executable when its hash is unknown, accepts
+- Release workflow now runs a VirusTotal gate before creating the GitHub release:
+  `tools/vt_scan.py` uploads the executable when its hash is unknown, accepts
   detections from engines recorded in `tools/vt-allowlist.json` (currently only
   SecureAge APEX, an AI heuristic false positive on the single-file bundle), and
   fails the job on any other malicious or suspicious verdict. The JSON report is
