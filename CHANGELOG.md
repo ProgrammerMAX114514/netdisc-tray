@@ -61,6 +61,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   privileges available to that user, not as SYSTEM. The executable must be
   strictly inside `%ProgramFiles%` or `%ProgramFiles(x86)%`; existence is
   verified after create and delete.
+- Release workflow (`.github/workflows/release.yml`): pushing a signed version
+  tag builds and tests the tree, publishes the default framework-dependent
+  single file, refuses to publish unless the tag, the `<Version>` in
+  `Directory.Build.props` and the executable's `ProductVersion` agree, packages
+  `netdisc-tray.win64.zip` with `SHA256SUMS.txt`, and creates the GitHub
+  release with notes from `.github/release-notes/<tag>.md` when present.
 - Disconnecting is refused inside a Remote Desktop session (`RemoteSessionBlocked`,
   log event `toggle.remote_session_blocked`): nothing is written or touched.
   Reconnect, startup recovery and `--force-enable-all` are always allowed, and

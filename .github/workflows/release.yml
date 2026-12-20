@@ -1,0 +1,203 @@
+# =============================================================================
+# release.yml - build and publish a release when a version tag is pushed.
+#
+# The tag is treated as a claim, not as the source of truth: the workflow reads
+# the version declared in Directory.Build.props, builds the tree, reads the
+# version the published executable carries and refuses to publish unless all
+# three agree. That way a release can never contain a binary that disagrees
+# with its tag.
+#
+# Release notes come from .github/release-notes/<tag>.md when that file exists;
+# otherwise a minimal body is generated. The zip contains the published
+# framework-dependent single file plus the license, notice and readme files,
+# matching the manual release procedure in docs/development.md.
+# =============================================================================
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build a release for (e.g. 0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+  CI: 'true'
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Resolve the tag
+        id: version
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          $tag = $env:INPUT_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = $env:GITHUB_REF_NAME }
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw "No tag to release." }
+          Write-Host "releasing $tag"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.version.outputs.tag }}
+
+      - name: Install the pinned SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.401'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore NetDisc.slnx
+
+      - name: Build
+        run: dotnet build NetDisc.slnx -c Release --no-restore
+
+      - name: Test
+        run: >
+          dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
+          --logger "trx;LogFileName=tests.trx" --results-directory artifacts/test-results
+
+      - name: Publish single file
+        run: >
+          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release
+          -o artifacts/publish
+
+      # Refuse to publish when the tag, the declared version and the built
+      # binary disagree.
+      - name: Verify the tag against the built version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $props = Get-Content Directory.Build.props -Raw
+          $match = [regex]::Match($props, '<Version>([^<]+)</Version>')
+          if (-not $match.Success) { throw "Directory.Build.props has no <Version> element." }
+          $expected = $match.Groups[1].Value.Trim()
+          $exe = 'artifacts\publish\NetDiscTray.exe'
+          if (-not (Test-Path $exe)) { throw "Published executable not found: $exe" }
+          $productVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          # The SDK appends "+<commit>" to the informational version; compare
+          # only the part before it.
+          $reported = ($productVersion -split '\+', 2)[0]
+          Write-Host "tag      : $tag"
+          Write-Host "expected : $expected"
+          Write-Host "reported : $reported"
+          if ($tag -ne $expected) {
+            throw "Tag '$tag' does not match the declared version '$expected'. Bump Directory.Build.props or fix the tag."
+          }
+          if ($reported -ne $expected) {
+            throw "The binary reports '$reported' instead of '$expected'."
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $stage = "artifacts\stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item artifacts\publish\NetDiscTray.exe, LICENSE, NOTICE, README.md, README.zh-CN.md $stage
+          $zipName = 'netdisc-tray.win64.zip'
+          $zip = Join-Path (Resolve-Path .).Path $zipName
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          if (-not (Test-Path $zip)) { throw "Packaging failed." }
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          "$hash  $zipName" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-ChildItem $zipName, SHA256SUMS.txt | Format-Table Name, Length
+
+      - name: Pick the release notes
+        id: notes
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $notes = ".github/release-notes/$tag.md"
+          if (-not (Test-Path $notes)) {
+            $notes = Join-Path $env:RUNNER_TEMP "notes.md"
+            @(
+              "Build of tag ``$tag``.",
+              "",
+              "See the commit history for the changes in this release."
+            ) | Set-Content -Encoding utf8 $notes
+          }
+
+          # Insert a "Full Changelog" comparison link right after the
+          # "Package:" line of the release notes. The previous tag is the
+          # version-sorted tag immediately before the one being released;
+          # when there is none (first release), no link is added.
+          git fetch --quiet origin "+refs/tags/*:refs/tags/*"
+          $tags = @(@(git tag --sort="-v:refname") | Where-Object { $_ })
+          $index = [array]::IndexOf($tags, $tag)
+          if ($index -ge 0 -and $index -lt ($tags.Count - 1)) {
+            $previous = $tags[$index + 1]
+            $changelog = "**Full Changelog**: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/compare/$previous...$tag"
+            $lines = @(Get-Content $notes)
+            $packageLine = $null
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              # Match the "Package:" line regardless of markdown backticks.
+              if ($lines[$i] -match '^Package:') {
+                $packageLine = $i
+                break
+              }
+            }
+            if ($null -ne $packageLine) {
+              # Surround the link with blank lines. Without them Markdown folds
+              # it into the "Package:" paragraph and GitHub renders both on a
+              # single line, which is not what the notes look like in the repo.
+              # The trailing blank line is only added when the line that follows
+              # is not already empty, so the notes do not end up with a double
+              # blank line.
+              $updated = @($lines[0..$packageLine] + "" + $changelog)
+              $nextIsBlank = (($packageLine + 1) -lt $lines.Count) -and ($lines[$packageLine + 1] -eq "")
+              if (-not $nextIsBlank) { $updated += "" }
+              if ($packageLine -lt ($lines.Count - 1)) {
+                $updated += @($lines[($packageLine + 1)..($lines.Count - 1)])
+              }
+            } else {
+              $updated = @($lines + "" + $changelog)
+            }
+            $updated | Set-Content -Encoding utf8 $notes
+            Write-Host "changelog link: $changelog"
+          } else {
+            Write-Host "no previous tag found; the Full Changelog link is skipped"
+          }
+
+          Write-Host "using $notes"
+          "path=$notes" >> $env:GITHUB_OUTPUT
+
+      - name: Create the GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: netdisc-tray ${{ steps.version.outputs.tag }}
+          body_path: ${{ steps.notes.outputs.path }}
+          files: |
+            netdisc-tray.win64.zip
+            SHA256SUMS.txt
+          prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
+          fail_on_unmatched_files: true
