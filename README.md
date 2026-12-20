@@ -45,8 +45,8 @@ same request through the same path.
 | Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
-| About dialog with the build version and GitHub link | implemented |
-| Release workflow, tag-triggered | implemented; tags are signed by hand and not pushed yet |
+| About dialog with the build version and GitHub link | implemented, not yet verified on hardware |
+| Release workflow with a VirusTotal gate | implemented; tags are signed by hand and not pushed yet |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 
@@ -183,8 +183,8 @@ Program Files. There is no telemetry and no auto-update.
 Antivirus software may flag a build; the assessment, how to verify a binary and
 what actually helps are in
 [SECURITY.md](SECURITY.md#antivirus-false-positives). Compare the SHA-256 with
-the published value and report the detection to the vendor rather than disabling
-the scanner.
+the published value and read the individual verdicts rather than disabling the
+scanner.
 
 ## Contributing
 

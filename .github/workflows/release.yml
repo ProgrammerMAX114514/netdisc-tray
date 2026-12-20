@@ -7,6 +7,12 @@
 # three agree. That way a release can never contain a binary that disagrees
 # with its tag.
 #
+# Before anything is published, the executable is checked on VirusTotal. A
+# detection by an engine that is not in tools/vt-allowlist.json stops the job;
+# a detection by an allowlisted engine is reported and does not block. The
+# release is only created when the scan passes, and the report is uploaded as
+# an artifact and written to the job summary.
+#
 # Release notes come from .github/release-notes/<tag>.md when that file exists;
 # otherwise a minimal body is generated. The zip contains the published
 # framework-dependent single file plus the license, notice and readme files,
@@ -21,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build a release for (e.g. 0.1.0)'
+        description: 'Existing tag to build a release for (e.g. 0.1.0-beta)'
         required: true
 
 permissions:
@@ -37,7 +43,7 @@ jobs:
   release:
     name: Build and publish
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Resolve the tag
@@ -61,6 +67,11 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.401'
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
@@ -128,6 +139,21 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
           "$hash  $zipName" | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-ChildItem $zipName, SHA256SUMS.txt | Format-Table Name, Length
+
+      - name: Scan the artifact with VirusTotal
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: >
+          python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
+          --json artifacts/vt-report.json --summary "$env:GITHUB_STEP_SUMMARY"
+
+      - name: Upload the VirusTotal report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: virustotal-report
+          path: artifacts/vt-report.json
+          if-no-files-found: warn
 
       - name: Pick the release notes
         id: notes

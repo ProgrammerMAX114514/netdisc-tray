@@ -40,8 +40,8 @@ Wi-Fi 恢复时需要重新关联。
 | 远程桌面会话中拒绝断网、`--allow-remote` 覆盖 | 已实现，尚未在真机验证 |
 | 显式重置：`--force-enable-all` | 已实现，尚未在真机验证 |
 | 通过计划任务开机自启 | 已实现，尚未在真机验证 |
-| 展示构建版本与 GitHub 链接的 About 对话框 | 已实现 |
-| tag 触发的发布工作流 | 已实现；标签由人工签名，尚未推送 |
+| 展示构建版本与 GitHub 链接的 About 对话框 | 已实现，尚未在真机验证 |
+| 带 VirusTotal 门禁的 tag 发布工作流 | 已实现；标签由人工签名，尚未推送 |
 
 其余真机用例见 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
@@ -154,8 +154,8 @@ issue。`Start with Windows` 注册的登录计划任务以当前用户身份、
 也没有自动更新。
 
 杀毒软件可能会误报；评估结论、自行核验二进制的方法与有效处理方式见
-[SECURITY.md](SECURITY.md#antivirus-false-positives)。比对发布公布的 SHA-256，并把
-误报提交给厂商，而不是关闭防护。
+[SECURITY.md](SECURITY.md#antivirus-false-positives)。比对发布公布的 SHA-256，并
+逐个阅读引擎判定，而不是关闭防护。
 
 ## 参与贡献
 
