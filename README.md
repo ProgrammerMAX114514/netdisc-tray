@@ -44,7 +44,7 @@ same request through the same path.
 | Tray state following changes made outside the tool | implemented, on address events and a 30 s poll |
 | Remote Desktop refusal, `--allow-remote` override | implemented, not yet verified on hardware |
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
-| Start with Windows through a scheduled task | planned |
+| Start with Windows through a scheduled task | implemented, not yet verified on hardware |
 | Release pipeline and signed tag | planned |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
@@ -68,6 +68,14 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 - **Follows the machine.** Address events and a 30 s poll re-read the adapter
   state; an adapter enabled outside the tool or unplugged drops the journal and
   returns the icon to connected. The refresh never changes an adapter.
+- **Starts with Windows on request.** The menu's `Start with Windows` check box
+  registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
+  current user (named by SID, not by user name) with the highest privileges
+  available to that user - not as SYSTEM, which would need a different
+  principal; unchecking deletes the task. Only an executable inside Program
+  Files is accepted, because a task elevated to the user's token pointing at a
+  user-writable directory would let anything replace the executable and run
+  elevated at the next logon.
 - **Keeps a log without personal data.** Timestamps, event names, adapter names
   and counts; no MAC address, SSID, IP address, host name or user name.
 - **Diagnostics never change state.** The selftest is read-only and safe on a CI
@@ -87,7 +95,7 @@ The Exit command is disabled while a switch runs. See
 [docs/testing.md](docs/testing.md#recovering-without-the-tray) for restoring
 adapters without the tray.
 
-Planned, in order: start with Windows, then the release pipeline.
+Planned: the release pipeline.
 
 ## Requirements
 
@@ -155,17 +163,20 @@ The classification table and switch sequence are in
 
 ## Install and uninstall
 
-Planned: `%ProgramFiles%\NetDiscTray` plus a logon task with highest privileges.
-The task will validate the executable path before registration, because a
-highest-privilege task pointing at a user-writable directory is a privilege
-escalation. Nothing is installed today; the executable runs from wherever it is
-placed.
+No installer exists yet: the executable runs from wherever it is placed.
+`Start with Windows` in the tray menu is the first piece of installation and
+registers the logon task itself. It refuses any executable
+outside Program Files, so copy the published `NetDiscTray.exe` to
+`%ProgramFiles%\NetDiscTray` before using it. A fixed install layout and an
+uninstaller are planned.
 
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before reporting a problem: report privately
-through the Security tab, never in a public issue. There is no telemetry and no
-auto-update.
+through the Security tab, never in a public issue. The logon task registered by
+`Start with Windows` runs as the current user with the highest privileges
+available to that user, not as SYSTEM, and only accepts an executable inside
+Program Files. There is no telemetry and no auto-update.
 
 Antivirus software may flag a build; the assessment, how to verify a binary and
 what actually helps are in

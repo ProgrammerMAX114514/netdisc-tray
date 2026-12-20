@@ -4,6 +4,7 @@ using System;
 using System.Windows.Forms;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
+using NetDisc.Core.Autostart;
 using NetDisc.Core.Logging;
 using NetDisc.Core.Processes;
 using NetDisc.Core.State;
@@ -86,7 +87,9 @@ internal static class Program
 
             var catalog = new WindowsAdapterCatalog();
             var journal = new StateJournal(AppPaths.StateFile, log);
-            var switcher = new NetshAdapterSwitcher(new ProcessRunner(), catalog, log);
+            var processRunner = new ProcessRunner();
+            var switcher = new NetshAdapterSwitcher(processRunner, catalog, log);
+            var autostart = new AutostartManager(processRunner, log, AppPaths.RootDirectory);
 
             // The coordinator outlives reconciliation: the tray menu calls the
             // same instance, so a click and a startup recovery can never run at
@@ -126,7 +129,7 @@ internal static class Program
                     ("detail", recovery.Detail));
             }
 
-            using var context = new TrayApplicationContext(log, catalog, coordinator);
+            using var context = new TrayApplicationContext(log, catalog, coordinator, autostart);
             Application.Run(context);
 
             log.LogInfo("app.stopped");

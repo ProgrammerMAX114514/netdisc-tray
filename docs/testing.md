@@ -34,9 +34,10 @@ Cases TC-01 to TC-04 are read-only and can run in any order. TC-05 takes the
 machine offline; TC-06 to TC-09, TC-15, TC-17, TC-18 and TC-19 depend on it, so
 run them after it and before reconnecting. TC-20 starts with at least one
 disabled physical adapter and the tray exited. TC-21 requires starting the tray
-inside a Remote Desktop session and does not take the machine offline. Run TC-05
-only from a local console, or on a machine whose loss of connectivity you can
-tolerate.
+inside a Remote Desktop session and does not take the machine offline. TC-22 and
+TC-23 exercise Start with Windows and do not touch adapters; TC-23 needs the
+executable copied into Program Files. Run TC-05 only from a local console, or on
+a machine whose loss of connectivity you can tolerate.
 
 ## Cases
 
@@ -435,12 +436,64 @@ Expected:
 - `Get-NetAdapter -Physical` is unchanged, no `adapter.command` line appears and
   `state.json` is not created.
 - The log has `toggle.remote_session_blocked` and the `app.start` line carries
-  `remote_session=True allow_remote=False`.
+  `remote_session=true allow_remote=false`.
 - After restarting with `--allow-remote`, `app.start` carries
-  `remote_session=True allow_remote=True` and a disconnect proceeds.
+  `remote_session=true allow_remote=true` and a disconnect proceeds.
 
 Record: the outcome shown in the dialog, whether any adapter changed, and the
 `app.start` fields.
+
+### TC-22 Start with Windows refuses an executable outside Program Files
+
+Steps:
+
+1. Start the tray from a location outside Program Files, for example the build
+   output under `artifacts\`.
+2. Right click the icon and click `Start with Windows`.
+
+Expected:
+
+- A dialog says the logon task runs as the current user with the highest
+  privileges available to that account, not as SYSTEM, and the executable must
+  be inside Program Files.
+- `schtasks /Query /TN NetDiscTray` exits non-zero: no task was created.
+- The log has `autostart.path_rejected reason=outside_program_files`,
+  `tray.autostart enabled=true outcome=PathRejected`, and no `autostart.enabled`.
+- The menu item is not checked.
+
+Record: the dialog text and the `autostart.path_rejected` line.
+
+### TC-23 Start with Windows registers and removes the logon task
+
+Steps:
+
+1. Copy the published `NetDiscTray.exe` to `%ProgramFiles%\NetDiscTray\` and
+   start it from there (elevated, as usual).
+2. Click `Start with Windows`. Confirm the item is checked afterwards.
+3. From an elevated prompt run
+   `schtasks /Query /TN NetDiscTray /XML` and read the task definition.
+4. Sign out and sign back in. Confirm the tray appears without a dialog.
+5. Click `Start with Windows` again to clear the check mark.
+6. Run `schtasks /Query /TN NetDiscTray` again.
+
+Expected:
+
+- Step 2: `autostart.enabled task=NetDiscTray` and
+  `tray.autostart enabled=true outcome=Completed`; `%LOCALAPPDATA%\NetDiscTray`
+  has no leftover `autostart-task.xml`.
+- Step 3: `LogonTrigger` enabled, principal `<UserId>` is the SID
+  (`S-1-5-...`), `<RunLevel>HighestAvailable</RunLevel>`,
+  `<LogonType>InteractiveToken</LogonType>`, `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
+  `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, command points
+  at the Program Files path and arguments are `--autostart`. No user name appears
+  in the XML.
+- Step 4: the tray starts silently (`app.start` in the log; no "already running"
+  dialog).
+- Step 5: `autostart.disabled task=NetDiscTray`; step 6 exits non-zero.
+- While the change is in flight, `Start with Windows` and `Exit` are greyed out.
+
+Record: the XML principal and trigger lines, whether logon started the tray, and
+the check mark state after each click.
 
 ## Recovering without the tray
 

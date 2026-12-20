@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using NetDisc.Core.Autostart;
 using NetDisc.Core.Switching;
 
 namespace NetDisc.App;
@@ -45,6 +46,8 @@ internal static class Strings
 
     public const string MenuOpenLogFolder = "Open log folder";
 
+    public const string MenuStartWithWindows = "Start with Windows";
+
     public const string MenuExit = "Exit";
 
     public const string AlreadyRunning = "NetDisc Tray is already running.";
@@ -53,6 +56,9 @@ internal static class Strings
         "NetDisc Tray is already running. Exit it from the tray menu, then run --force-enable-all again.";
 
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
+
+    public const string AutostartNeedsProgramFiles =
+        "Start with Windows is unavailable here. The logon task runs as you with the highest privileges available to your account - not as SYSTEM - so the executable must be inside Program Files (%ProgramFiles%\\NetDiscTray); a user-writable location would let anything replace the executable and run with your elevated token at the next logon.";
 
     public static string StatusConnected(int adapters) =>
         adapters == 0
@@ -90,4 +96,17 @@ internal static class Strings
             ? text
             : string.Create(CultureInfo.InvariantCulture, $"{text} ({detail})");
     }
+
+    /// <summary>Explains a failed autostart change in user terms.</summary>
+    public static string AutostartFailedMessage(AutostartOutcome outcome, string? detail) => outcome switch
+    {
+        AutostartOutcome.PathRejected when string.Equals(detail, "outside_program_files", StringComparison.Ordinal) =>
+            AutostartNeedsProgramFiles,
+        AutostartOutcome.PathRejected =>
+            string.Create(CultureInfo.InvariantCulture, $"The executable cannot be used for the logon task ({detail}). Place it inside Program Files (%ProgramFiles%\\NetDiscTray) and try again."),
+        AutostartOutcome.CommandFailed =>
+            "Windows rejected the logon task or it could not be confirmed. The log folder has the details.",
+        _ =>
+            "The Start with Windows setting could not be changed. The log folder has the details.",
+    };
 }

@@ -122,6 +122,10 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 会和它即将作废的那次查询打起来。退出命令在切换进行中同样禁用，处理器也会拒绝已经
 排队的点击——半路退出会丢掉操作剩余部分以及本该恢复它的回滚。
 
+菜单里还有可勾选的 `Start with Windows`。它不属于协调器状态：勾选状态在启动时与
+每次变更后由 `schtasks /Query` 读出，变更进行中该项禁用。失败时弹出对话框；路径被
+拒绝时说明可执行文件必须在 Program Files 内。任务本身见「路径」一节。
+
 ## 跟随机器
 
 托盘状态不只来自最后一个请求。Windows 对地址变化会抛
@@ -171,7 +175,18 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 | 日志 | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`；当日文件超过 1 MiB 后另有 `netdisc-yyyyMMdd.1.log` |
 | 安装 | `%ProgramFiles%\NetDiscTray` |
 
-安装路径固定，是因为「以最高权限运行」的计划任务不能指向用户可写目录。
+安装路径固定，是因为以用户可用的最高权限运行的计划任务不能指向用户可写目录。
+
+登录计划任务在任务计划程序中的名称是 `NetDiscTray`。`AutostartManager` 把任务 XML
+写到 `%LOCALAPPDATA%\NetDiscTray` 下的临时文件，执行
+`schtasks.exe /Create /TN NetDiscTray /XML <文件> /F`，并在同一次调用中删除该文件。
+任务在登录时以 `--autostart` 运行当前可执行文件：主体是当前用户（XML 中写 SID 而非
+用户名），`RunLevel` 为 `HighestAvailable`——该用户可用的最高权限，不是 SYSTEM；
+另用 `InteractiveToken`、`IgnoreNew`、不因电池排除、无执行时间上限。注册前
+`ExecutablePathPolicy` 要求完全限定的 `.exe` 必须严格位于 `%ProgramFiles%` 或
+`%ProgramFiles(x86)%` 之内：以用户提权令牌运行的任务若指向用户可写目录，任何东西都
+能替换可执行文件并在下次登录时以该令牌运行。变更进行中该菜单项禁用，退出命令也同时
+禁用。创建与删除通过 `/Query` 回读任务是否存在来确认；任务定义本身不被解析回读。
 
 ## 线程模型
 

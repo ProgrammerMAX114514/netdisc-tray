@@ -21,7 +21,7 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 ## 用例顺序
 
-TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+TC-01 到 TC-04 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
 
 ## 用例
 
@@ -350,11 +350,56 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - `Get-NetAdapter -Physical` 无变化，日志不出现 `adapter.command`，不生成
   `state.json`。
 - 日志出现 `toggle.remote_session_blocked`，`app.start` 带
-  `remote_session=True allow_remote=False`。
-- 以 `--allow-remote` 重启后，`app.start` 带 `remote_session=True allow_remote=True`，
+  `remote_session=true allow_remote=false`。
+- 以 `--allow-remote` 重启后，`app.start` 带 `remote_session=true allow_remote=true`，
   断网可正常执行。
 
 记录：对话框中的结果、是否有网卡状态变化，以及 `app.start` 的字段值。
+
+### TC-22 Program Files 之外的可执行文件被拒绝开机自启
+
+步骤：
+
+1. 从 Program Files 之外的位置启动托盘，例如 `artifacts\` 下的构建产物。
+2. 右键托盘图标，点击 `Start with Windows`。
+
+预期：
+
+- 弹出对话框，说明登录计划任务以当前用户身份、以该账户可用的最高权限运行，而不是
+  SYSTEM，且可执行文件必须在 Program Files 内。
+- `schtasks /Query /TN NetDiscTray` 退出码非零：没有创建任务。
+- 日志出现 `autostart.path_rejected reason=outside_program_files`、
+  `tray.autostart enabled=true outcome=PathRejected`，不出现 `autostart.enabled`。
+- 菜单项保持未勾选。
+
+记录：对话框文字与 `autostart.path_rejected` 行。
+
+### TC-23 开机自启任务的注册与删除
+
+步骤：
+
+1. 把发布的 `NetDiscTray.exe` 复制到 `%ProgramFiles%\NetDiscTray\`，从该位置以管理员身份启动。
+2. 点击 `Start with Windows`，确认随后菜单项被勾选。
+3. 在提权终端执行 `schtasks /Query /TN NetDiscTray /XML` 查看任务定义。
+4. 注销并重新登录，确认托盘出现且没有弹窗。
+5. 再次点击 `Start with Windows` 取消勾选。
+6. 再执行一次 `schtasks /Query /TN NetDiscTray`。
+
+预期：
+
+- 第 2 步：日志出现 `autostart.enabled task=NetDiscTray` 与
+  `tray.autostart enabled=true outcome=Completed`；`%LOCALAPPDATA%\NetDiscTray`
+  不留 `autostart-task.xml`。
+- 第 3 步：`LogonTrigger` 启用，主体 `<UserId>` 是 SID（`S-1-5-...`），
+  `<RunLevel>HighestAvailable</RunLevel>`、`<LogonType>InteractiveToken</LogonType>`、
+  `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`、
+  `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`，命令指向 Program
+  Files 路径，参数为 `--autostart`。XML 中不出现用户名。
+- 第 4 步：托盘静默启动（日志有 `app.start`，没有“已在运行”对话框）。
+- 第 5 步：`autostart.disabled task=NetDiscTray`；第 6 步退出码非零。
+- 变更进行中，`Start with Windows` 与 `Exit` 都是灰的。
+
+记录：XML 中的主体与触发器行、登录是否启动了托盘，以及每次点击后的勾选状态。
 
 ## 托盘不可用时如何恢复
 

@@ -22,9 +22,12 @@ writes an adapter. `--force-enable-all` enables every disabled physical adapter
 and clears the journal once all are verified; the Exit command is disabled while
 a switch runs. A disconnect is refused inside a Remote Desktop session, with
 `--allow-remote` as the explicit override; reconnect, startup recovery and the
-forced enable are never refused. Start at logon is not implemented. Never
-describe planned behaviour in the present tense, in code comments, README,
-`SECURITY.md` or a pull request body.
+forced enable are never refused. `Start with Windows` in the menu registers or
+removes the logon task through `schtasks.exe` and an XML document; the task runs
+as the current user with the highest privileges available to that user (not
+SYSTEM), and only accepts an executable inside Program Files. Never describe
+planned behaviour in the present tense, in code comments, README, `SECURITY.md`
+or a pull request body.
 
 ## Non-negotiable design rules
 
@@ -63,8 +66,8 @@ makes a test pass.
 7. **Processes are started in exactly two places, always with an argument list.**
    `TrayApplicationContext.TryStartShell` opens the log directory through the
    shell, and `ProcessRunner` runs the switching tools (`netsh.exe` and, as an
-   enable fallback, `pnputil.exe`). Do not add a third site and never concatenate
-   a command line.
+   enable fallback, `pnputil.exe`) and `schtasks.exe` for the logon task. Do not
+   add a third site and never concatenate a command line.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
    files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
    newline, no trailing whitespace and LF line endings, so a "just add a Chinese
@@ -145,6 +148,7 @@ is: a read-only check, or something that changes network state.
 | --- | --- |
 | `src/NetDisc.Core/Adapters/AdapterClassifier.cs` | Ordered decision table, exclusion first; ten rows in `docs/architecture.md` |
 | `src/NetDisc.Core/Adapters/WindowsAdapterCatalog.cs` | `NetworkInterface` plus WMI, merged |
+| `src/NetDisc.Core/Autostart/` | Executable path allow-list, logon task XML, `AutostartManager` (schtasks) |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |

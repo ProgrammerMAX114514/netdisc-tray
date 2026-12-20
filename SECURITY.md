@@ -55,6 +55,26 @@ covers the Windows console and Remote Desktop split only; a third-party remote
 control tool that drives the console session is not detected, and that
 limitation is stated in `README.md` as well.
 
+The `Start with Windows` menu item registers a logon task named `NetDiscTray`
+through `schtasks.exe` with a generated XML document: the current executable
+runs at logon with `--autostart`, as the current user named by SID in the XML,
+with `RunLevel` `HighestAvailable` - the highest privileges available to that
+user, not SYSTEM. A SYSTEM task would need a different principal, and Windows
+ignores `RunLevel` for SYSTEM, LocalService and NetworkService. The task also
+uses `InteractiveToken`, `IgnoreNew` and no execution time limit. Registration
+itself needs an elevated process; a standard user cannot register the task.
+Before anything is written, the executable path must pass `ExecutablePathPolicy`:
+a fully qualified `.exe` strictly inside `%ProgramFiles%` or
+`%ProgramFiles(x86)%`. User profiles, temporary directories and removable drives
+are rejected, because a task running with the user's elevated token is only as
+strong as the file it launches: anything able to replace the executable would
+run elsewhere with that token at the next logon. The XML is written to a
+temporary file under `%LOCALAPPDATA%\NetDiscTray` and deleted in the same call.
+Create and delete are confirmed by re-reading the task's existence through
+`schtasks /Query`; the task definition is not parsed back, and a task with the
+same name that already exists is reported as enabled. Unchecking the item
+deletes the task.
+
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an
 explicit reconnect reports that it has no record, and a start does not touch the
@@ -90,17 +110,10 @@ adapter.
 
 ## Planned safeguards, not in force yet
 
-The following are design commitments that are not in the tree. A reader must not
-rely on them until the change that implements them is merged. The status table in
-`README.md` tracks the same list.
-
-- A logon task with highest privileges that validates its executable path
-  against user-writable locations before registering.
-
-The rest of the design is in force and is covered above: the journal is written
-before the first adapter is touched, adapters already changed are rolled back when
-a later step fails, and a journal left by an interrupted run is reconciled at the
-next start.
+None at present. The logon task safeguard that was listed here is in the tree
+and described above. The planned work that remains - an installer and the
+release pipeline - does not change the guarantees stated in this file; the
+status table in `README.md` tracks it.
 
 ## Design boundaries
 
@@ -199,6 +212,6 @@ one of them would move the pattern rather than remove it.
 
 This codebase is generated with AI assistance and has not been extensively
 reviewed by a human. Review the code paths that matter - adapter enumeration, the
-WMI query, classification, log writing, icon rendering, the switch, the rollback
-and the state journal - and, once it merges, the logon task path, before relying
-on this tool in an environment you cannot afford to take offline.
+WMI query, classification, log writing, icon rendering, the switch, the rollback,
+the state journal and the logon task path - before relying on this tool in an
+environment you cannot afford to take offline.
