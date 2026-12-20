@@ -51,6 +51,18 @@ framework-dependent single file and refuses to publish unless the tag, the
 as a prerelease. The workflow can also be dispatched by hand with an existing
 tag.
 
+Before the release is created, the workflow scans `NetDiscTray.exe` with
+VirusTotal through `tools/vt_scan.py`. The executable is uploaded when no
+report exists for its hash; a detection by an engine listed in
+`tools/vt-allowlist.json` is reported and accepted, and any other malicious or
+suspicious verdict fails the job so no release is created. The JSON report is
+uploaded as the `virustotal-report` artifact and written to the job summary.
+The scan reads the repository secret `VT_API_KEY`; when the secret is missing
+the job fails closed. Locally the same check runs with the key in the
+environment:/n/n```
+python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
+```
+
 The `<Version>` value in `Directory.Build.props` is the single source of truth:/nassembly metadata, the About dialog and the release workflow all read it. A
 local build from a working tree with uncommitted changes carries
 `+<commit>-dirty` in its informational version; the About dialog shows the

@@ -155,6 +155,22 @@ through the shell, and `ProcessRunner`, which runs `netsh.exe` and `pnputil.exe`
 with an argument list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
 directory a test created for itself.
 
+### Release artifact case
+
+| Field | Value |
+| --- | --- |
+| File | `NetDiscTray.exe`, 614,702 bytes, framework-dependent single-file build |
+| Reported as | `Malicious` by SecureAge APEX on 2026-12-20 |
+| Independent result | 1 detection out of 69 engines on VirusTotal |
+| Other engines | The other 68 engines, including Microsoft, Kaspersky and Huorong, reported clean |
+| Assessment | False positive: AI heuristic reacting to the single-file bundle (`overlay` and `obfuscated` tags) |
+| Disposition | Accepted in `tools/vt-allowlist.json`; every release is rescanned and any other engine blocks publication |
+
+VirusTotal lists the engine as `APEX` in its API and as SecureAge APEX in its
+interface; both names refer to the same engine. No vendor false-positive report
+was filed for this case. The VirusTotal report is at
+`https://www.virustotal.com/gui/file/a1e3811d6d5df3d0827e79ed11fa3d27e260928475c1dcb698e342127dfcef19`.
+
 ### Why this shape attracts detections
 
 No mechanism is claimed for the recorded verdict: it was not reproduced, and the
@@ -199,9 +215,11 @@ offered as one.
 ### What actually helps
 
 Reporting the detection to the vendor as a false positive, with the VirusTotal
-link attached, removes it for every user. Adding the specific file or directory
-to a scanner's allow list is a reasonable workaround for a build directory you
-control.
+link attached, can remove it for every user. This project does not wait for that
+before releasing: a reviewed entry in `tools/vt-allowlist.json` records each
+accepted engine with its reason, and every other detection still blocks the
+release. Adding the specific file or directory to a scanner's allow list is a
+reasonable workaround for a build directory you control.
 
 Turning the scanner off, or excluding a whole drive, is not a workaround. The
 implementation is also not changed to satisfy a heuristic: the behaviours a

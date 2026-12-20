@@ -1,0 +1,12 @@
+{
+  "engines": [
+    {
+      "engine": "SecureAge APEX",
+      "names": ["APEX", "SecureAge"],
+      "categories": ["malicious", "suspicious"],
+      "reason": "AI heuristic false positive on the single-file .NET bundle (overlay/obfuscated tags); 68 of 69 engines report clean. No vendor false-positive report was filed.",
+      "recorded": "2026-12-20",
+      "evidence": "https://www.virustotal.com/gui/file/a1e3811d6d5df3d0827e79ed11fa3d27e260928475c1dcb698e342127dfcef19"
+    }
+  ]
+}

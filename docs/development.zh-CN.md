@@ -43,6 +43,16 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 打包为 `netdisc-tray.win64.zip`，生成 `SHA256SUMS.txt`，并创建 GitHub Release。
 标签中带 `-` 的标记为预发布。也可以用已有标签手工触发该工作流。
 
+创建 Release 之前，工作流通过 `tools/vt_scan.py` 用 VirusTotal 扫描
+`NetDiscTray.exe`：哈希没有报告时上传该文件；命中 `tools/vt-allowlist.json`
+所列引擎的检出会被报告并接受，其他任何恶意或可疑判定都会让作业失败、不创建
+Release。JSON 报告作为 `virustotal-report` artifact 上传，并写入 job summary。
+扫描读取仓库 Secret `VT_API_KEY`，缺少 Secret 时按失败处理。本地可用同样的检查：
+
+```
+python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
+```
+
 `Directory.Build.props` 里的 `<Version>` 是唯一的版本来源：程序集元数据、About
 对话框与发布工作流都读取它。工作区有未提交改动时，本地构建的信息版本为
 `+<commit>-dirty`；About 显示的版本末尾带 `-dirty`，发布校验仍只比较 `+` 之前的部分。
