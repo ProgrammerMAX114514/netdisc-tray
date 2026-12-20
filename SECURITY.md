@@ -2,14 +2,14 @@
 
 ## Supported versions
 
-No release has been published yet. Until the first tag, only the tip of `main`
-is maintained, and behaviour may change between commits without a deprecation
-period.
+The first release, `0.1.0-beta`, is a prerelease. Until a stable tag exists,
+the latest prerelease and the tip of `main` are maintained, and behaviour may
+change between releases without a deprecation period.
 
 | Version | Supported |
 | --- | --- |
+| `0.1.0-beta` (prerelease) | current prerelease; fixes land on `main` |
 | `main` (unreleased) | fixes land here |
-| first published tag and later | latest minor line only |
 
 ## Reporting a vulnerability
 
@@ -159,17 +159,30 @@ directory a test created for itself.
 
 | Field | Value |
 | --- | --- |
-| File | `NetDiscTray.exe`, 614,702 bytes, framework-dependent single-file build |
+| File | `NetDiscTray.exe` in the `0.1.0-beta` release, 614,702 bytes, framework-dependent single-file build |
 | Reported as | `Malicious` by SecureAge APEX on 2026-12-20 |
-| Independent result | 1 detection out of 69 engines on VirusTotal |
+| Independent result | 1 detection out of 69 engines on VirusTotal, scanned by the release workflow before publication |
 | Other engines | The other 68 engines, including Microsoft, Kaspersky and Huorong, reported clean |
 | Assessment | False positive: AI heuristic reacting to the single-file bundle (`overlay` and `obfuscated` tags) |
 | Disposition | Accepted in `tools/vt-allowlist.json`; every release is rescanned and any other engine blocks publication |
 
 VirusTotal lists the engine as `APEX` in its API and as SecureAge APEX in its
 interface; both names refer to the same engine. No vendor false-positive report
-was filed for this case. The VirusTotal report is at
-`https://www.virustotal.com/gui/file/a1e3811d6d5df3d0827e79ed11fa3d27e260928475c1dcb698e342127dfcef19`.
+was filed for this case. The release artifact report is at
+`https://www.virustotal.com/gui/file/c5d7df59744d56153620963434e7cc93ef6656196aa1395170b2df93cf39df7c`;
+an earlier build of the same tree (`a1e3811d...`) gave the same 1/69 verdict.
+
+### Release gate
+
+The release workflow requires a VirusTotal scan before creating a GitHub
+release. `tools/vt_scan.py` reads the repository secret `VT_API_KEY`, queries by
+SHA-256, uploads the executable when its hash has no report yet, and accepts
+detections only from engines recorded in `tools/vt-allowlist.json` for the
+`malicious` or `suspicious` categories. Any other malicious or suspicious verdict
+fails the job and no release is created. The JSON report is written to the job
+summary and uploaded as the `virustotal-report` artifact; the workflow fails
+closed when the secret is missing. The `0.1.0-beta` release passed the gate with
+the allowlisted SecureAge APEX detection and 68 engines reporting clean.
 
 ### Why this shape attracts detections
 
@@ -205,7 +218,8 @@ offered as one.
 3. Read the code paths that matter, all of which are small: adapter enumeration
    in `WindowsAdapterCatalog`, classification in `AdapterClassifier`, log writing
    in `FileAppLog`, and the only shell start site,
-   `TrayApplicationContext.TryStartShell`, which opens a known local directory.
+   `TrayApplicationContext.TryStartShell`, which opens the log directory and the
+   About dialog's repository link.
    The journal is `src/NetDisc.Core/State/StateJournal.cs`, the code that decides
    what to switch is `src/NetDisc.Core/Switching/ToggleCoordinator.cs`, and the
    only code that runs `netsh.exe` or `pnputil.exe` is
@@ -218,7 +232,7 @@ Reporting the detection to the vendor as a false positive, with the VirusTotal
 link attached, can remove it for every user. This project does not wait for that
 before releasing: a reviewed entry in `tools/vt-allowlist.json` records each
 accepted engine with its reason, and every other detection still blocks the
-release. Adding the specific file or directory to a scanner's allow list is a
+release. The recorded case, SecureAge APEX, is the only allowlisted entry. Adding the specific file or directory to a scanner's allow list is a
 reasonable workaround for a build directory you control.
 
 Turning the scanner off, or excluding a whole drive, is not a workaround. The

@@ -2,6 +2,7 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![CI](https://github.com/ProgrammerMAX114514/netdisc-tray/actions/workflows/ci.yml/badge.svg)
+![Release](https://img.shields.io/github/v/release/ProgrammerMAX114514/netdisc-tray?include_prereleases&sort=semver)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue)
 ![Language](https://img.shields.io/badge/language-C%23%20%2F%20.NET%2010-blue)
 
@@ -17,7 +18,7 @@ English | [Chinese](README.zh-CN.md)
 > The author is not responsible or liable for any consequence arising from the
 > use of this software. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
-Current version: **0.1.0-beta**, unreleased. No tag has been published yet.
+Current version: **0.1.0-beta**, published as a prerelease on 2026-12-20.
 
 `netdisc-tray` is a Windows tray utility that takes a machine offline by
 disabling its physical network adapters and restores connectivity by enabling
@@ -46,7 +47,7 @@ same request through the same path.
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
 | About dialog with the build version and GitHub link | implemented, not yet verified on hardware |
-| Release workflow with a VirusTotal gate | implemented; tags are signed by hand and not pushed yet |
+| Release workflow with a VirusTotal gate | implemented; `0.1.0-beta` published (prerelease) |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 
@@ -98,6 +99,21 @@ NetDiscTray.exe --allow-remote       # start the tray, allowing disconnect in a 
 The Exit command is disabled while a switch runs. See
 [docs/testing.md](docs/testing.md#recovering-without-the-tray) for restoring
 adapters without the tray.
+
+## Download
+
+Prebuilt binaries are on the
+[releases page](https://github.com/ProgrammerMAX114514/netdisc-tray/releases).
+The `0.1.0-beta` prerelease provides:
+
+- `netdisc-tray.win64.zip` - `NetDiscTray.exe` with `LICENSE`, `NOTICE`,
+  `README.md` and `README.zh-CN.md`. The executable is framework-dependent, so
+  the target machine needs the .NET 10 Desktop Runtime (x64).
+- `SHA256SUMS.txt` - SHA-256 of the zip.
+
+Verify the checksum before running the executable. Every release executable is
+scanned on VirusTotal before publication; see
+[SECURITY.md](SECURITY.md#release-gate).
 
 ## Requirements
 
@@ -182,9 +198,12 @@ Program Files. There is no telemetry and no auto-update.
 
 Antivirus software may flag a build; the assessment, how to verify a binary and
 what actually helps are in
-[SECURITY.md](SECURITY.md#antivirus-false-positives). Compare the SHA-256 with
-the published value and read the individual verdicts rather than disabling the
-scanner.
+[SECURITY.md](SECURITY.md#antivirus-false-positives). Every release executable is
+scanned on VirusTotal before the release is created: detections from engines in
+`tools/vt-allowlist.json` (currently SecureAge APEX only) are accepted, and any
+other malicious or suspicious verdict blocks publication. Compare the SHA-256
+with the published value and read the individual verdicts rather than disabling
+the scanner.
 
 ## Contributing
 

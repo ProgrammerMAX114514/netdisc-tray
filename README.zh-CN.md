@@ -2,6 +2,7 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![CI](https://github.com/ProgrammerMAX114514/netdisc-tray/actions/workflows/ci.yml/badge.svg)
+![Release](https://img.shields.io/github/v/release/ProgrammerMAX114514/netdisc-tray?include_prereleases&sort=semver)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue)
 ![Language](https://img.shields.io/badge/language-C%23%20%2F%20.NET%2010-blue)
 
@@ -15,7 +16,7 @@
 > 作者不对使用本软件产生的任何后果负责或承担赔偿责任，详见 [NOTICE](NOTICE) 与
 > [LICENSE](LICENSE)。
 
-当前版本：**0.1.0-beta**，尚未发布，还没有任何标签。
+当前版本：**0.1.0-beta**，已于 2026-12-20 作为预发布版本发布。
 
 `netdisc-tray` 是 Windows 系统托盘工具：通过禁用物理网络适配器让机器断网，恢复时
 只启用本次被它禁用的适配器。禁用适配器等价于拔掉网线——接口及其 IP 地址会消失，
@@ -41,7 +42,7 @@ Wi-Fi 恢复时需要重新关联。
 | 显式重置：`--force-enable-all` | 已实现，尚未在真机验证 |
 | 通过计划任务开机自启 | 已实现，尚未在真机验证 |
 | 展示构建版本与 GitHub 链接的 About 对话框 | 已实现，尚未在真机验证 |
-| 带 VirusTotal 门禁的 tag 发布工作流 | 已实现；标签由人工签名，尚未推送 |
+| 带 VirusTotal 门禁的 tag 发布工作流 | 已实现；`0.1.0-beta` 已发布（预发布） |
 
 其余真机用例见 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
@@ -82,6 +83,20 @@ NetDiscTray.exe --allow-remote       # 启动托盘，允许在远程会话中�
 
 切换进行中退出命令不可用。不使用托盘时的恢复方式见
 [docs/testing.zh-CN.md](docs/testing.zh-CN.md#托盘不可用时如何恢复)。
+
+## 下载
+
+预编译产物在
+[Releases 页面](https://github.com/ProgrammerMAX114514/netdisc-tray/releases)。
+`0.1.0-beta` 预发布包含：
+
+- `netdisc-tray.win64.zip` —— `NetDiscTray.exe` 以及 `LICENSE`、`NOTICE`、
+  `README.md`、`README.zh-CN.md`。可执行文件为依赖框架版本，目标机器需安装
+  .NET 10 Desktop Runtime（x64）。
+- `SHA256SUMS.txt` —— zip 的 SHA-256。
+
+运行前请先核对校验和。每个发布可执行文件在发布前都经过 VirusTotal 扫描，见
+[SECURITY.md](SECURITY.md#release-gate)。
 
 ## 系统要求
 
@@ -154,8 +169,10 @@ issue。`Start with Windows` 注册的登录计划任务以当前用户身份、
 也没有自动更新。
 
 杀毒软件可能会误报；评估结论、自行核验二进制的方法与有效处理方式见
-[SECURITY.md](SECURITY.md#antivirus-false-positives)。比对发布公布的 SHA-256，并
-逐个阅读引擎判定，而不是关闭防护。
+[SECURITY.md](SECURITY.md#antivirus-false-positives)。每个发布可执行文件在创建
+Release 前都会上传 VirusTotal 扫描：`tools/vt-allowlist.json` 所列引擎（当前仅
+SecureAge APEX）的检出会被接受，其他任何恶意或可疑判定都会阻止发布。比对发布
+公布的 SHA-256，并逐个阅读引擎判定，而不是关闭防护。
 
 ## 参与贡献
 

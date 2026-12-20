@@ -25,7 +25,9 @@ a switch runs. A disconnect is refused inside a Remote Desktop session, with
 forced enable are never refused. `Start with Windows` in the menu registers or
 removes the logon task through `schtasks.exe` and an XML document; the task runs
 as the current user with the highest privileges available to that user (not
-SYSTEM), and only accepts an executable inside Program Files. Never describe
+SYSTEM), and only accepts an executable inside Program Files. `About` shows the
+build version and the repository link. Release artifacts pass a VirusTotal gate
+(`tools/vt_scan.py` with `tools/vt-allowlist.json`) before publication. Never describe
 planned behaviour in the present tense, in code comments, README, `SECURITY.md`
 or a pull request body.
 
@@ -156,6 +158,7 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
+| `tools/vt_scan.py`, `tools/vt-allowlist.json` | VirusTotal release gate and accepted false-positive engines |
 | `docs/architecture.md` | Layers, classification order, switching, tray states |
 | `docs/testing.md` | Hardware cases, expected tray state and log line per case |
 

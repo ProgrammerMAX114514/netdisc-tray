@@ -53,6 +53,10 @@ Release。JSON 报告作为 `virustotal-report` artifact 上传，并写入 job 
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 ```
 
+仓库 Secret `VT_API_KEY` 已配置；白名单当前只有 SecureAge APEX。首个发布
+`0.1.0-beta` 通过门禁：仅该引擎命中白名单，其余 68 家未检出（哈希
+`c5d7df59744d56153620963434e7cc93ef6656196aa1395170b2df93cf39df7c` 的报告）。
+
 `Directory.Build.props` 里的 `<Version>` 是唯一的版本来源：程序集元数据、About
 对话框与发布工作流都读取它。工作区有未提交改动时，本地构建的信息版本为
 `+<commit>-dirty`；About 显示的版本末尾带 `-dirty`，发布校验仍只比较 `+` 之前的部分。
