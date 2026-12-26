@@ -135,7 +135,8 @@ Intentional properties of the current code:
 - A global mutex enforces one instance.
 - Binaries are unsigned today. Each release publishes `SHA256SUMS.txt` for the
   zip and is scanned on VirusTotal before the GitHub release is created; see
-  Release gate above. The release notes explain how to verify the archive.
+  Release gate below. See "How to check a binary yourself" below for the
+  verification steps.
 
 ## Antivirus false positives
 
