@@ -80,7 +80,7 @@ python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 
 工作流引用各 action 的当前主版本线。托管运行器已退役 Node.js 20，因此最低支持的
 主版本为 `checkout` v5、`setup-dotnet` v6、`cache` v6、`upload-artifact` v7、
-`setup-python` v6。升级主版本必须单独走 `ci:` 变更，且升级后的运行不得再产生
+`setup-python` v7。升级主版本必须单独走 `ci:` 变更，且升级后的运行不得再产生
 注解：
 
 ```

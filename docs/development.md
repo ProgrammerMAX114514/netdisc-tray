@@ -98,7 +98,7 @@ to satellite resources stays mechanical.
 
 Workflows reference the current major line of each action. Hosted runners have
 retired Node.js 20, so the minimum supported majors are `checkout` v5,
-`setup-dotnet` v6, `cache` v6, `upload-artifact` v7 and `setup-python` v6.
+`setup-dotnet` v6, `cache` v6, `upload-artifact` v7 and `setup-python` v7.
 Raising a major is a separate `ci:` change, and the run must be annotation free
 afterwards:
 
