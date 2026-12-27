@@ -115,6 +115,8 @@ internal static class Strings
             AutostartNeedsProgramFiles,
         AutostartOutcome.PathRejected =>
             string.Create(CultureInfo.InvariantCulture, $"The executable cannot be used for the logon task ({detail}). Place it inside Program Files (%ProgramFiles%\\NetDiscTray) and try again."),
+        AutostartOutcome.CommandFailed when string.Equals(detail, "task_conflict", StringComparison.Ordinal) =>
+            "A different task named NetDiscTray already exists. It was left unchanged; remove or rename it before changing Start with Windows.",
         AutostartOutcome.CommandFailed =>
             "Windows rejected the logon task or it could not be confirmed. The log folder has the details.",
         _ =>

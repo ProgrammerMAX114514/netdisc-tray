@@ -89,7 +89,7 @@ internal static class Program
             var journal = new StateJournal(AppPaths.StateFile, log);
             var processRunner = new ProcessRunner();
             var switcher = new NetshAdapterSwitcher(processRunner, catalog, log);
-            var autostart = new AutostartManager(processRunner, log, AppPaths.RootDirectory);
+            var autostart = new AutostartManager(new WindowsTaskScheduler(), log);
 
             // The coordinator outlives reconciliation: the tray menu calls the
             // same instance, so a click and a startup recovery can never run at

@@ -56,24 +56,31 @@ control tool that drives the console session is not detected, and that
 limitation is stated in `README.md` as well.
 
 The `Start with Windows` menu item registers a logon task named `NetDiscTray`
-through `schtasks.exe` with a generated XML document: the current executable
-runs at logon with `--autostart`, as the current user named by SID in the XML,
-with `RunLevel` `HighestAvailable` - the highest privileges available to that
-user, not SYSTEM. A SYSTEM task would need a different principal, and Windows
-ignores `RunLevel` for SYSTEM, LocalService and NetworkService. The task also
-uses `InteractiveToken`, `IgnoreNew` and no execution time limit. Registration
-itself needs an elevated process; a standard user cannot register the task.
-Before anything is written, the executable path must pass `ExecutablePathPolicy`:
-a fully qualified `.exe` strictly inside `%ProgramFiles%` or
-`%ProgramFiles(x86)%`. User profiles, temporary directories and removable drives
-are rejected, because a task running with the user's elevated token is only as
-strong as the file it launches: anything able to replace the executable would
-run elsewhere with that token at the next logon. The XML is written to a
-temporary file under `%LOCALAPPDATA%\NetDiscTray` and deleted in the same call.
-Create and delete are confirmed by re-reading the task's existence through
-`schtasks /Query`; the task definition is not parsed back, and a task with the
-same name that already exists is reported as enabled. Unchecking the item
-deletes the task.
+in memory through the Task Scheduler COM API (`Schedule.Service`), which the
+tray calls late bound through `WindowsTaskScheduler`: the current executable
+runs at logon with `--autostart`, as the current user named by SID, with
+`RunLevel` `HighestAvailable` - the highest privileges available to that user,
+not SYSTEM. A SYSTEM task would need a different principal, and Windows ignores
+`RunLevel` for SYSTEM, LocalService and NetworkService. The task also uses
+`InteractiveToken`, `IgnoreNew` and no execution time limit. Registration itself
+needs an elevated process; a standard user cannot register the task. No task
+XML or other definition file is written to disk, so no user-writable file can
+be swapped in between writing and registering. The task is created with
+`TASK_CREATE`, which fails when a task with the name already exists: a matching
+task reports the desired state, and a task with the same name but a different
+definition is reported as a conflict and left alone. Before anything is
+registered, the executable path must pass `ExecutablePathPolicy`: a fully
+qualified `.exe` strictly inside `%ProgramFiles%` or `%ProgramFiles(x86)%`. User
+profiles, temporary directories and removable drives are rejected, because a
+task running with the user's elevated token is only as strong as the file it
+launches: anything able to replace the executable would run elsewhere with that
+token at the next logon. After creating or deleting the task, the definition is
+read back and must match the executable path, `--autostart`, `RunLevel`
+`HighestAvailable`, `LogonType` `InteractiveToken`, the user SID, one logon
+trigger and one action; a task that does not read back as expected is deleted
+and the deletion is confirmed. Unchecking the item deletes the task only if its
+definition still has that shape; a conflicting task is reported rather than
+removed.
 
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an

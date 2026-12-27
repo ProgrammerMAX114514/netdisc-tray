@@ -15,7 +15,8 @@ NetDisc.Core (no WinForms)
     State       StateDocument, StateJournal
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
                 ToggleState, ToggleCoordinator, SessionProbe
-    Autostart   AutostartManager, ExecutablePathPolicy, LogonTaskXml
+    Autostart   AutostartManager, ExecutablePathPolicy, ITaskScheduler,
+                WindowsTaskScheduler
     Logging     IAppLog, FileAppLog
     Diagnostics SelfTestRunner
     ProductInfo version formatting and repository URL
@@ -161,10 +162,11 @@ its handler refuses a click that was already queued, because exiting mid-switch
 would drop the rest of the operation and the rollback that would restore it.
 
 The menu also carries a checkable `Start with Windows` item. It is not part of
-the coordinator state: its check mark comes from `schtasks /Query` at start and
-after every change, and the item is disabled while a change runs. A failure
-opens a dialog; a rejected path explains that the executable must be inside
-Program Files. The task itself is described under Paths.
+the coordinator state: its check mark comes from querying Task Scheduler (the
+`ITaskScheduler` abstraction) at start and after every change, and the item is
+disabled while a change runs. A failure opens a dialog; a rejected path explains
+that the executable must be inside Program Files. The task itself is described
+under Paths.
 
 ## Following the machine
 
@@ -229,20 +231,25 @@ with the highest privileges available must not point at a user-writable
 directory.
 
 The logon task is named `NetDiscTray` in Task Scheduler. `AutostartManager`
-writes the task XML to a temporary file under `%LOCALAPPDATA%\NetDiscTray`,
-runs `schtasks.exe /Create /TN NetDiscTray /XML <file> /F`, and deletes the file
-in the same call. The task runs the current executable with `--autostart` at
-logon, as the current user (named by SID in the XML) with `RunLevel`
-`HighestAvailable` - the highest privileges available to that user, not SYSTEM.
-The task also uses `InteractiveToken`, `IgnoreNew`, no battery exclusions and no
-execution time limit. Before registering, `ExecutablePathPolicy` requires a
-fully qualified `.exe` strictly inside `%ProgramFiles%` or
-`%ProgramFiles(x86)%`: a task running with the user's elevated token pointed at
-a user-writable directory would let anything replace the executable and run
-with that token at the next logon. The menu item is disabled while a change
-runs, and Exit is disabled for the same period. Create and delete are confirmed
-by re-reading the task's existence through `/Query`; the task definition itself
-is not parsed back.
+registers the task in memory through the Task Scheduler COM API
+(`Schedule.Service`) behind `ITaskScheduler` and `WindowsTaskScheduler`: no task
+XML or other file is written to disk, and registration uses `TASK_CREATE`, so an
+existing task with the same name is never overwritten. A same-named task with a
+different definition is reported as a conflict. The task runs the current
+executable with `--autostart` at logon, as the current user (named by SID) with
+`RunLevel` `HighestAvailable` - the highest privileges available to that user,
+not SYSTEM. The task also uses `InteractiveToken`, `IgnoreNew`, no battery
+exclusions and no execution time limit. Before registering,
+`ExecutablePathPolicy` requires a fully qualified `.exe` strictly inside
+`%ProgramFiles%` or `%ProgramFiles(x86)%`: a task running with the user's
+elevated token pointed at a user-writable directory would let anything replace
+the executable and run with that token at the next logon. The menu item is
+disabled while a change runs, and Exit is disabled for the same period. After
+creating or deleting, the definition is read back through the same API and must
+match the executable path, `--autostart`, run level, logon type, user SID, one
+logon trigger and one action; an unexpected read-back deletes the task and
+confirms it is gone. Deleting requires the existing task to have that shape; a
+different definition is reported as a conflict.
 
 ## Threading
 

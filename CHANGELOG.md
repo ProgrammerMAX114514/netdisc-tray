@@ -7,6 +7,16 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+### Security
+
+- `Start with Windows` registers the logon task in memory through the Task
+  Scheduler COM API instead of writing a task XML under `%LOCALAPPDATA%` and
+  running `schtasks.exe /Create /XML`. The task is created with `TASK_CREATE`
+  so an existing definition is never overwritten; a same-named task with a
+  different definition is reported as a conflict, and the definition is read
+  back after create and delete (a failed read-back removes and confirms the
+  task).
+
 ## [0.1.0-beta] - 2026-12-20
 
 ### Changed
