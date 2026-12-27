@@ -2,13 +2,10 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NetDisc.Core.Logging;
-using NetDisc.Core.Processes;
 
 namespace NetDisc.Core.Autostart;
 
@@ -24,7 +21,7 @@ public enum AutostartOutcome
     /// <summary>The executable path is not allowed in a highest-privilege task.</summary>
     PathRejected,
 
-    /// <summary>schtasks failed or the resulting state did not read back.</summary>
+    /// <summary>The scheduler failed, a same-named task conflicts, or the read-back did not match.</summary>
     CommandFailed,
 
     /// <summary>The request failed unexpectedly.</summary>
@@ -41,82 +38,69 @@ public sealed record AutostartResult(AutostartOutcome Outcome, string? Detail)
 }
 
 /// <summary>
-/// Registers, queries and removes the logon task through <c>schtasks.exe</c>.
+/// Registers, reads back and removes the logon task through
+/// <see cref="ITaskScheduler"/>.
 /// </summary>
 /// <remarks>
-/// The task XML is written to a temporary file next to the state file and
-/// deleted in the same call; the log records event names and outcomes only.
-/// The task is only ever pointed at an executable that
-/// <see cref="ExecutablePathPolicy"/> accepts, and every change is confirmed by
-/// reading the task back instead of trusting the exit code alone.
+/// The task definition stays in memory; no XML or other task file is written.
+/// Registration uses create-only semantics, so an existing task with the same
+/// name is never overwritten: a matching definition reports the desired state
+/// and a different one is reported as a conflict. The task is only ever
+/// pointed at an executable that <see cref="ExecutablePathPolicy"/> accepts,
+/// and every change is confirmed by reading the definition back instead of
+/// trusting the call alone. The log records event names and outcomes only.
 /// </remarks>
 public sealed class AutostartManager
 {
     /// <summary>Name of the logon task in Task Scheduler.</summary>
     public const string TaskName = "NetDiscTray";
 
-    private const string SchtasksExecutable = "schtasks.exe";
-    private const string TemporaryFileName = "autostart-task.xml";
-    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>Argument the logon task passes to the executable.</summary>
+    public const string AutostartArgument = "--autostart";
 
-    private readonly IProcessRunner _runner;
+    private readonly ITaskScheduler _scheduler;
     private readonly IAppLog _log;
-    private readonly string _taskDirectory;
     private readonly IReadOnlyList<string> _allowedRoots;
     private readonly Func<string?> _sidProvider;
 
     /// <summary>Creates a manager.</summary>
-    /// <param name="runner">Process runner used for <c>schtasks.exe</c>.</param>
+    /// <param name="scheduler">Task Scheduler operations.</param>
     /// <param name="log">Application log.</param>
-    /// <param name="taskDirectory">Directory for the temporary task XML file.</param>
     /// <param name="allowedRoots">Allowed executable roots; defaults to the Program Files folders.</param>
     /// <param name="sidProvider">Provides the current user SID; defaults to the Windows identity.</param>
     public AutostartManager(
-        IProcessRunner runner,
+        ITaskScheduler scheduler,
         IAppLog log,
-        string taskDirectory,
         IReadOnlyList<string>? allowedRoots = null,
         Func<string?>? sidProvider = null)
     {
-        _runner = runner ?? throw new ArgumentNullException(nameof(runner));
+        _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _taskDirectory = taskDirectory ?? throw new ArgumentNullException(nameof(taskDirectory));
         _allowedRoots = allowedRoots ?? ExecutablePathPolicy.DefaultRoots();
         _sidProvider = sidProvider ?? DefaultSid;
     }
 
     /// <summary>True when the logon task exists.</summary>
-    public async Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default)
+    public Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default)
     {
-        var result = await RunAsync(
-            new[] { "/Query", "/TN", TaskName },
-            cancellationToken).ConfigureAwait(false);
-
-        return result?.Succeeded == true;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(TryFind(out _) is not null);
     }
 
     /// <summary>Registers or removes the logon task.</summary>
     /// <param name="enabled">True to register, false to remove.</param>
     /// <param name="executablePath">Path the task must run; ignored when removing.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<AutostartResult> SetEnabledAsync(
+    public Task<AutostartResult> SetEnabledAsync(
         bool enabled,
         string? executablePath,
         CancellationToken cancellationToken = default)
     {
-        var alreadyEnabled = await IsEnabledAsync(cancellationToken).ConfigureAwait(false);
-
-        if (alreadyEnabled == enabled)
-        {
-            return new AutostartResult(AutostartOutcome.AlreadyInDesiredState, null);
-        }
-
-        return enabled
-            ? await EnableAsync(executablePath, cancellationToken).ConfigureAwait(false)
-            : await DisableAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(enabled ? Enable(executablePath) : Disable());
     }
 
-    private async Task<AutostartResult> EnableAsync(string? executablePath, CancellationToken cancellationToken)
+    private AutostartResult Enable(string? executablePath)
     {
         var validation = ExecutablePathPolicy.Validate(executablePath, _allowedRoots);
 
@@ -142,69 +126,99 @@ public sealed class AutostartManager
             return new AutostartResult(AutostartOutcome.UnexpectedFailure, "identity_unavailable");
         }
 
-        var xmlPath = Path.Combine(_taskDirectory, TemporaryFileName);
+        var spec = new ScheduledTaskSpec(fullPath, AutostartArgument, sid);
+
+        var existing = TryFind(out var queryFailure);
+
+        if (queryFailure is not null)
+        {
+            return new AutostartResult(AutostartOutcome.CommandFailed, "query_failed");
+        }
+
+        if (existing is not null)
+        {
+            if (MatchesDefinition(existing, spec))
+            {
+                return new AutostartResult(AutostartOutcome.AlreadyInDesiredState, null);
+            }
+
+            _log.LogWarning("autostart.task_conflict", ("task", TaskName));
+            return new AutostartResult(AutostartOutcome.CommandFailed, "task_conflict");
+        }
 
         try
         {
-            Directory.CreateDirectory(_taskDirectory);
-            await File.WriteAllTextAsync(
-                xmlPath,
-                LogonTaskXml.Build(fullPath, sid),
-                new UnicodeEncoding(bigEndian: false, byteOrderMark: true),
-                cancellationToken).ConfigureAwait(false);
+            _scheduler.Register(TaskName, spec);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            _log.LogError("autostart.xml_write_failed", exception);
-            return new AutostartResult(AutostartOutcome.UnexpectedFailure, exception.GetType().Name);
+            _log.LogError("autostart.enable_failed", exception);
+            return new AutostartResult(AutostartOutcome.CommandFailed, "exception");
         }
 
-        ProcessResult? created;
+        var readback = TryFind(out var readbackFailure);
 
-        try
-        {
-            created = await RunAsync(
-                new[] { "/Create", "/TN", TaskName, "/XML", xmlPath, "/F" },
-                cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            TryDelete(xmlPath);
-        }
-
-        if (created is null || !created.Succeeded)
-        {
-            var detail = created is null ? "exception" : created.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            _log.LogWarning("autostart.enable_failed", ("exit", detail));
-            return new AutostartResult(AutostartOutcome.CommandFailed, "register_" + detail);
-        }
-
-        if (!await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        if (readbackFailure is not null || readback is null || !MatchesDefinition(readback, spec))
         {
             _log.LogWarning("autostart.enable_unverified");
-            return new AutostartResult(AutostartOutcome.CommandFailed, "verify");
+            return TryRemoveVerified()
+                ? new AutostartResult(AutostartOutcome.CommandFailed, "verify")
+                : new AutostartResult(AutostartOutcome.CommandFailed, "verify_cleanup_failed");
         }
 
         _log.LogInfo("autostart.enabled", ("task", TaskName));
         return new AutostartResult(AutostartOutcome.Completed, null);
     }
 
-    private async Task<AutostartResult> DisableAsync(CancellationToken cancellationToken)
+    private AutostartResult Disable()
     {
-        var deleted = await RunAsync(
-            new[] { "/Delete", "/TN", TaskName, "/F" },
-            cancellationToken).ConfigureAwait(false);
+        var existing = TryFind(out var queryFailure);
 
-        if (deleted is null || !deleted.Succeeded)
+        if (queryFailure is not null)
         {
-            var detail = deleted is null ? "exception" : deleted.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            _log.LogWarning("autostart.disable_failed", ("exit", detail));
-            return new AutostartResult(AutostartOutcome.CommandFailed, "delete_" + detail);
+            return new AutostartResult(AutostartOutcome.CommandFailed, "query_failed");
         }
 
-        if (await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        if (existing is null)
         {
-            _log.LogWarning("autostart.disable_unverified");
+            return new AutostartResult(AutostartOutcome.AlreadyInDesiredState, null);
+        }
+
+        var sid = _sidProvider();
+
+        if (string.IsNullOrWhiteSpace(sid))
+        {
+            _log.LogError("autostart.identity_unavailable", null);
+            return new AutostartResult(AutostartOutcome.UnexpectedFailure, "identity_unavailable");
+        }
+
+        if (!HasOwnedShape(existing, sid))
+        {
+            _log.LogWarning("autostart.task_conflict", ("task", TaskName));
+            return new AutostartResult(AutostartOutcome.CommandFailed, "task_conflict");
+        }
+
+        try
+        {
+            _scheduler.Delete(TaskName);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log.LogError("autostart.disable_failed", exception);
+            return new AutostartResult(AutostartOutcome.CommandFailed, "exception");
+        }
+
+        try
+        {
+            if (_scheduler.Find(TaskName) is not null)
+            {
+                _log.LogWarning("autostart.disable_unverified");
+                return new AutostartResult(AutostartOutcome.CommandFailed, "verify");
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log.LogError("autostart.query_failed", exception);
             return new AutostartResult(AutostartOutcome.CommandFailed, "verify");
         }
 
@@ -212,24 +226,65 @@ public sealed class AutostartManager
         return new AutostartResult(AutostartOutcome.Completed, null);
     }
 
-    private async Task<ProcessResult?> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    private ScheduledTaskInfo? TryFind(out Exception? failure)
     {
+        failure = null;
+
         try
         {
-            return await _runner
-                .RunAsync(SchtasksExecutable, arguments, CommandTimeout, cancellationToken)
-                .ConfigureAwait(false);
+            return _scheduler.Find(TaskName);
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            throw;
-        }
-        catch (Win32Exception exception)
-        {
-            _log.LogError("autostart.command_failed", exception);
+            failure = exception;
+            _log.LogError("autostart.query_failed", exception);
             return null;
         }
     }
+
+    private bool TryRemoveVerified()
+    {
+        try
+        {
+            _scheduler.Delete(TaskName);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log.LogWarning("autostart.cleanup_failed", ("detail", exception.GetType().Name));
+            return false;
+        }
+
+        try
+        {
+            if (_scheduler.Find(TaskName) is not null)
+            {
+                _log.LogWarning("autostart.cleanup_failed", ("detail", "still_present"));
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log.LogWarning("autostart.cleanup_failed", ("detail", exception.GetType().Name));
+            return false;
+        }
+    }
+
+    private bool MatchesDefinition(ScheduledTaskInfo info, ScheduledTaskSpec spec) =>
+        HasOwnedShape(info, spec.UserId)
+        && string.Equals(info.Path, spec.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(info.Arguments, spec.Arguments, StringComparison.Ordinal);
+
+    private bool HasOwnedShape(ScheduledTaskInfo info, string sid) =>
+        info.ActionCount == 1
+        && info.TriggerCount == 1
+        && info.TriggerType == ScheduledTaskContract.LogonTriggerType
+        && info.RunLevel == ScheduledTaskContract.RunLevelHighest
+        && info.LogonType == ScheduledTaskContract.LogonTypeInteractiveToken
+        && string.Equals(info.UserId, sid, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(info.Arguments, AutostartArgument, StringComparison.Ordinal)
+        && ExecutablePathPolicy.Validate(info.Path, _allowedRoots).IsAllowed;
 
     private static string? DefaultSid()
     {
@@ -240,22 +295,6 @@ public sealed class AutostartManager
         catch (Exception exception) when (exception is UnauthorizedAccessException or PlatformNotSupportedException)
         {
             return null;
-        }
-    }
-
-    private void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException exception)
-        {
-            _log.LogWarning("autostart.cleanup_failed", ("detail", exception.GetType().Name));
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            _log.LogWarning("autostart.cleanup_failed", ("detail", exception.GetType().Name));
         }
     }
 }

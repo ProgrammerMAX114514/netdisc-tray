@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Xml.Linq;
 using NetDisc.Core.Autostart;
-using NetDisc.Core.Processes;
 
 namespace NetDisc.Core.Tests;
 
@@ -83,105 +81,83 @@ public sealed class ExecutablePathPolicyTests
     private static string Win(params string[] parts) => string.Join(Path.DirectorySeparatorChar, parts);
 }
 
-public sealed class LogonTaskXmlTests
-{
-    private const string Sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
-    private static readonly string ExePath = Win("C:", "Program Files", "NetDiscTray", "NetDiscTray.exe");
-
-    [Fact]
-    public void DescribesAHighestPrivilegeLogonTaskWithNoTimeLimit()
-    {
-        var xml = LogonTaskXml.Build(ExePath, Sid);
-        var document = XDocument.Parse(xml);
-        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-
-        Assert.Equal("HighestAvailable", document.Descendants(ns + "RunLevel").Single().Value);
-        Assert.Equal("InteractiveToken", document.Descendants(ns + "LogonType").Single().Value);
-        Assert.Equal(Sid, document.Descendants(ns + "UserId").Single().Value);
-        Assert.Equal("true", document.Descendants(ns + "LogonTrigger").Elements(ns + "Enabled").Single().Value);
-        Assert.Equal("PT0S", document.Descendants(ns + "ExecutionTimeLimit").Single().Value);
-        Assert.Equal("IgnoreNew", document.Descendants(ns + "MultipleInstancesPolicy").Single().Value);
-        Assert.Equal("false", document.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
-        Assert.Equal("false", document.Descendants(ns + "StopIfGoingOnBatteries").Single().Value);
-        Assert.Equal(ExePath, StripQuotes(document.Descendants(ns + "Command").Single().Value));
-        Assert.Equal("--autostart", document.Descendants(ns + "Arguments").Single().Value);
-    }
-
-    [Fact]
-    public void EscapesXmlCharactersInThePath()
-    {
-        var path = Win("C:", "Program Files", "A & B <x>", "NetDiscTray.exe");
-
-        var xml = LogonTaskXml.Build(path, Sid);
-
-        var command = XDocument.Parse(xml)
-            .Descendants(XName.Get("Command", "http://schemas.microsoft.com/windows/2004/02/mit/task"))
-            .Single()
-            .Value;
-
-        Assert.Equal(path, StripQuotes(command));
-    }
-
-    [Fact]
-    public void DeclaresUtf16BecauseTaskSchedulerReadsThatEncoding()
-    {
-        var xml = LogonTaskXml.Build(ExePath, Sid);
-
-        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-16\"?>", xml, StringComparison.Ordinal);
-    }
-
-    private static string StripQuotes(string value) =>
-        value.Length >= 2 && value[0] == '"' && value[^1] == '"' ? value[1..^1] : value;
-
-    private static string Win(params string[] parts) => string.Join(Path.DirectorySeparatorChar, parts);
-}
-
 public sealed class AutostartManagerTests
 {
     private const string Sid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
 
     [Fact]
-    public async Task EnableWritesTheXmlRunsSchtasksAndRemovesTheTempFile()
+    public async Task EnableRegistersThroughSchedulerAndConfirmsReadback()
     {
         using var directory = new TemporaryDirectory();
         var exePath = CreateExecutable(directory.Path);
-        var xmlPath = Path.Combine(directory.Path, "autostart-task.xml");
+        var scheduler = new FakeTaskScheduler();
         var log = new RecordingLog();
-        var state = new TaskState();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
 
         var result = await manager.SetEnabledAsync(enabled: true, exePath);
 
         Assert.Equal(AutostartOutcome.Completed, result.Outcome);
-        Assert.Equal(
-            [
-                ("schtasks.exe", new[] { "/Query", "/TN", AutostartManager.TaskName }),
-                ("schtasks.exe", new[] { "/Create", "/TN", AutostartManager.TaskName, "/XML", xmlPath, "/F" }),
-                ("schtasks.exe", new[] { "/Query", "/TN", AutostartManager.TaskName }),
-            ],
-            runner.Calls.Select(call => (call.FileName, call.Arguments)).ToArray());
-        Assert.NotNull(state.CapturedXml);
-        Assert.Contains(Sid, state.CapturedXml, StringComparison.Ordinal);
-        Assert.Contains(exePath, state.CapturedXml, StringComparison.Ordinal);
-        Assert.False(File.Exists(xmlPath));
+        Assert.Null(result.Detail);
+        var spec = Assert.Single(scheduler.Registered);
+        Assert.Equal(exePath, spec.ExecutablePath);
+        Assert.Equal("--autostart", spec.Arguments);
+        Assert.Equal(Sid, spec.UserId);
+        Assert.Equal(2, scheduler.FindCalls);
+        Assert.NotNull(scheduler.Current);
         Assert.True(log.Contains("autostart.enabled"));
     }
 
     [Fact]
-    public async Task EnableIsAlreadyInDesiredStateWhenTheTaskExists()
+    public async Task EnableIsAlreadyInDesiredStateWhenAMatchingTaskExists()
     {
         using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { Current = OwnedInfo(exePath) };
         var log = new RecordingLog();
-        var state = new TaskState { Exists = true };
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
 
-        var result = await manager.SetEnabledAsync(enabled: true, CreateExecutable(directory.Path));
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
 
         Assert.Equal(AutostartOutcome.AlreadyInDesiredState, result.Outcome);
-        Assert.Single(runner.Calls);
-        Assert.Equal("/Query", runner.Calls[0].Arguments[0]);
+        Assert.Empty(scheduler.Registered);
+        Assert.Equal(1, scheduler.FindCalls);
+        Assert.Equal(0, scheduler.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task EnableMatchesTheExecutablePathIgnoringCase()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler
+        {
+            Current = OwnedInfo(exePath.ToUpperInvariant()),
+        };
+        var manager = CreateManager(scheduler, new RecordingLog(), directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.AlreadyInDesiredState, result.Outcome);
+        Assert.Empty(scheduler.Registered);
+    }
+
+    [Fact]
+    public async Task EnableReportsAConflictWithoutOverwritingADifferentTask()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { Current = OwnedInfo(exePath, arguments: "--other") };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("task_conflict", result.Detail);
+        Assert.Empty(scheduler.Registered);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.Equal("--other", scheduler.Current?.Arguments);
+        Assert.True(log.Contains("autostart.task_conflict"));
     }
 
     [Fact]
@@ -190,147 +166,376 @@ public sealed class AutostartManagerTests
         using var directory = new TemporaryDirectory();
         using var other = new TemporaryDirectory();
         var exePath = CreateExecutable(other.Path);
+        var scheduler = new FakeTaskScheduler();
         var log = new RecordingLog();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Result = new ProcessResult(1, string.Empty, string.Empty, TimedOut: false) };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
 
         var result = await manager.SetEnabledAsync(enabled: true, exePath);
 
         Assert.Equal(AutostartOutcome.PathRejected, result.Outcome);
         Assert.Equal("outside_program_files", result.Detail);
-        Assert.Equal("/Query", runner.Calls.Single().Arguments[0]);
+        Assert.Equal(0, scheduler.FindCalls);
+        Assert.Empty(scheduler.Registered);
         Assert.True(log.Contains("autostart.path_rejected"));
-        Assert.False(File.Exists(Path.Combine(directory.Path, "autostart-task.xml")));
     }
 
     [Fact]
     public async Task EnableRejectsAMissingExecutable()
     {
         using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler();
         var log = new RecordingLog();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Result = new ProcessResult(1, string.Empty, string.Empty, TimedOut: false) };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
 
         var result = await manager.SetEnabledAsync(enabled: true, Path.Combine(directory.Path, "missing.exe"));
 
         Assert.Equal(AutostartOutcome.PathRejected, result.Outcome);
         Assert.Equal("file_missing", result.Detail);
-        Assert.Single(runner.Calls);
+        Assert.Equal(0, scheduler.FindCalls);
         Assert.True(log.Contains("autostart.path_rejected"));
-    }
-
-    [Fact]
-    public async Task EnableReportsARejectedTaskAndDeletesTheTempFile()
-    {
-        using var directory = new TemporaryDirectory();
-        var log = new RecordingLog();
-        var state = new TaskState { CreateExitCode = 1 };
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
-
-        var result = await manager.SetEnabledAsync(enabled: true, CreateExecutable(directory.Path));
-
-        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
-        Assert.Equal("register_1", result.Detail);
-        Assert.True(log.Contains("autostart.enable_failed"));
-        Assert.False(File.Exists(Path.Combine(directory.Path, "autostart-task.xml")));
-    }
-
-    [Fact]
-    public async Task EnableReportsAVerificationFailureWhenTheTaskDoesNotReadBack()
-    {
-        using var directory = new TemporaryDirectory();
-        var log = new RecordingLog();
-        var state = new TaskState { QueryIgnoresCreate = true };
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
-
-        var result = await manager.SetEnabledAsync(enabled: true, CreateExecutable(directory.Path));
-
-        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
-        Assert.Equal("verify", result.Detail);
-        Assert.True(log.Contains("autostart.enable_unverified"));
     }
 
     [Fact]
     public async Task EnableReportsUnexpectedFailureWithoutAUserSid()
     {
         using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler();
         var log = new RecordingLog();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Result = new ProcessResult(1, string.Empty, string.Empty, TimedOut: false) };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => null);
+        var manager = new AutostartManager(scheduler, log, [directory.Path], () => null);
 
-        var result = await manager.SetEnabledAsync(enabled: true, CreateExecutable(directory.Path));
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
 
         Assert.Equal(AutostartOutcome.UnexpectedFailure, result.Outcome);
         Assert.Equal("identity_unavailable", result.Detail);
-        Assert.Single(runner.Calls);
+        Assert.Equal(0, scheduler.FindCalls);
+        Assert.True(log.Contains("autostart.identity_unavailable"));
     }
 
     [Fact]
-    public async Task DisableDeletesTheTaskAndConfirmsItIsGone()
+    public async Task EnableReportsAQueryFailureBeforeRegistering()
     {
         using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { FindError = new InvalidOperationException("scheduler unavailable") };
         var log = new RecordingLog();
-        var state = new TaskState { Exists = true };
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("query_failed", result.Detail);
+        Assert.Empty(scheduler.Registered);
+        Assert.True(log.Contains("autostart.query_failed"));
+    }
+
+    [Fact]
+    public async Task EnableReportsASchedulerRegistrationFailure()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { RegisterError = new InvalidOperationException("create failed") };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("exception", result.Detail);
+        Assert.Single(scheduler.Registered);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.True(log.Contains("autostart.enable_failed"));
+    }
+
+    [Fact]
+    public async Task EnableDeletesTheTaskWhenReadbackDoesNotMatch()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { RegistrationResult = _ => null };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("verify", result.Detail);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.Null(scheduler.Current);
+        Assert.True(log.Contains("autostart.enable_unverified"));
+    }
+
+    [Fact]
+    public async Task EnableDeletesTheTaskWhenReadbackShowsAnotherDefinition()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler
+        {
+            RegistrationResult = spec => OwnedInfo(spec.ExecutablePath, arguments: "--other"),
+        };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("verify", result.Detail);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.Null(scheduler.Current);
+        Assert.True(log.Contains("autostart.enable_unverified"));
+    }
+
+    [Fact]
+    public async Task EnableReportsCleanupFailureWhenTheTaskCannotBeRemoved()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler
+        {
+            RegistrationResult = spec => OwnedInfo(spec.ExecutablePath, arguments: "--other"),
+            DeleteLeavesTask = true,
+        };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: true, exePath);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("verify_cleanup_failed", result.Detail);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.NotNull(scheduler.Current);
+        Assert.True(log.Contains("autostart.cleanup_failed"));
+    }
+
+    [Fact]
+    public async Task DisableDeletesTheMatchingTaskAndConfirmsRemoval()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler { Current = OwnedInfo(exePath) };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
 
         var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
 
         Assert.Equal(AutostartOutcome.Completed, result.Outcome);
-        Assert.Equal(
-            ["/Query", "/Delete", "/Query"],
-            runner.Calls.Select(call => call.Arguments[0]).ToArray());
-        Assert.All(runner.Calls, call => Assert.Equal("schtasks.exe", call.FileName));
-        Assert.Equal(["/Delete", "/TN", AutostartManager.TaskName, "/F"], runner.Calls[1].Arguments);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.Equal(2, scheduler.FindCalls);
+        Assert.Null(scheduler.Current);
         Assert.True(log.Contains("autostart.disabled"));
-    }
-
-    [Fact]
-    public async Task DisableReportsARejectedDelete()
-    {
-        using var directory = new TemporaryDirectory();
-        var log = new RecordingLog();
-        var state = new TaskState { Exists = true, DeleteExitCode = 1 };
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
-
-        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
-
-        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
-        Assert.Equal("delete_1", result.Detail);
-        Assert.True(log.Contains("autostart.disable_failed"));
     }
 
     [Fact]
     public async Task DisableIsAlreadyInDesiredStateWhenNoTaskExists()
     {
         using var directory = new TemporaryDirectory();
-        var log = new RecordingLog();
-        var state = new TaskState();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var scheduler = new FakeTaskScheduler();
+        var manager = CreateManager(scheduler, new RecordingLog(), directory);
 
         var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
 
         Assert.Equal(AutostartOutcome.AlreadyInDesiredState, result.Outcome);
-        Assert.Single(runner.Calls);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.Equal(1, scheduler.FindCalls);
+    }
+
+    [Theory]
+    [InlineData("--other", 1, 3)]
+    [InlineData("--autostart", 0, 3)]
+    [InlineData("--autostart", 1, 1)]
+    public async Task DisableReportsAConflictWithoutDeletingADifferentTask(string arguments, int runLevel, int logonType)
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var different = OwnedInfo(exePath, arguments: arguments) with
+        {
+            RunLevel = runLevel,
+            LogonType = logonType,
+        };
+        var scheduler = new FakeTaskScheduler { Current = different };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("task_conflict", result.Detail);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.Same(different, scheduler.Current);
+        Assert.True(log.Contains("autostart.task_conflict"));
     }
 
     [Fact]
-    public async Task IsEnabledFollowsTheQueryExitCode()
+    public async Task DisableReportsAConflictForATaskOutsideTheAllowedRoots()
     {
         using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler
+        {
+            Current = OwnedInfo(Path.Combine(Path.GetTempPath(), "NetDiscTray.exe")),
+        };
         var log = new RecordingLog();
-        var state = new TaskState();
-        var runner = new FakeProcessRunner(new FakeCatalog()) { Behaviour = state.Handle() };
-        var manager = new AutostartManager(runner, log, directory.Path, [directory.Path], () => Sid);
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("task_conflict", result.Detail);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.True(log.Contains("autostart.task_conflict"));
+    }
+
+    [Fact]
+    public async Task DisableDeletesAnOwnedTaskAtAFormerProgramFilesPath()
+    {
+        using var first = new TemporaryDirectory();
+        using var second = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler
+        {
+            Current = OwnedInfo(Path.Combine(second.Path, "NetDiscTray.exe")),
+        };
+        var manager = new AutostartManager(scheduler, new RecordingLog(), [first.Path, second.Path], () => Sid);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.Completed, result.Outcome);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.Null(scheduler.Current);
+    }
+
+    [Fact]
+    public async Task DisableReportsUnexpectedFailureWithoutAUserSidWhenATaskExists()
+    {
+        using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler { Current = OwnedInfo(CreateExecutable(directory.Path)) };
+        var log = new RecordingLog();
+        var manager = new AutostartManager(scheduler, log, [directory.Path], () => null);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal("identity_unavailable", result.Detail);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.NotNull(scheduler.Current);
+    }
+
+    [Fact]
+    public async Task DisableReportsASchedulerDeleteFailure()
+    {
+        using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler
+        {
+            Current = OwnedInfo(CreateExecutable(directory.Path)),
+            DeleteError = new InvalidOperationException("delete failed"),
+        };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("exception", result.Detail);
+        Assert.Equal(1, scheduler.DeleteCalls);
+        Assert.NotNull(scheduler.Current);
+        Assert.True(log.Contains("autostart.disable_failed"));
+    }
+
+    [Fact]
+    public async Task DisableReportsAnUnverifiedDelete()
+    {
+        using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler
+        {
+            Current = OwnedInfo(CreateExecutable(directory.Path)),
+            DeleteLeavesTask = true,
+        };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("verify", result.Detail);
+        Assert.NotNull(scheduler.Current);
+        Assert.True(log.Contains("autostart.disable_unverified"));
+    }
+
+    [Fact]
+    public async Task DisableReportsAQueryFailure()
+    {
+        using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler { FindError = new InvalidOperationException("query failed") };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var result = await manager.SetEnabledAsync(enabled: false, executablePath: null);
+
+        Assert.Equal(AutostartOutcome.CommandFailed, result.Outcome);
+        Assert.Equal("query_failed", result.Detail);
+        Assert.Equal(0, scheduler.DeleteCalls);
+        Assert.True(log.Contains("autostart.query_failed"));
+    }
+
+    [Fact]
+    public async Task IsEnabledFollowsTaskPresence()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler();
+        var manager = CreateManager(scheduler, new RecordingLog(), directory);
 
         Assert.False(await manager.IsEnabledAsync());
-        state.Exists = true;
+        scheduler.Current = OwnedInfo(exePath);
         Assert.True(await manager.IsEnabledAsync());
     }
+
+    [Fact]
+    public async Task IsEnabledReturnsFalseAndLogsWhenTheQueryFails()
+    {
+        using var directory = new TemporaryDirectory();
+        var scheduler = new FakeTaskScheduler { FindError = new InvalidOperationException("query failed") };
+        var log = new RecordingLog();
+        var manager = CreateManager(scheduler, log, directory);
+
+        var enabled = await manager.IsEnabledAsync();
+
+        Assert.False(enabled);
+        Assert.True(log.Contains("autostart.query_failed"));
+    }
+
+    [Fact]
+    public async Task SetEnabledHonorsCancellation()
+    {
+        using var directory = new TemporaryDirectory();
+        var exePath = CreateExecutable(directory.Path);
+        var scheduler = new FakeTaskScheduler();
+        var manager = CreateManager(scheduler, new RecordingLog(), directory);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => manager.SetEnabledAsync(enabled: true, exePath, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => manager.IsEnabledAsync(cancellation.Token));
+        Assert.Equal(0, scheduler.FindCalls);
+    }
+
+    private static AutostartManager CreateManager(
+        FakeTaskScheduler scheduler,
+        RecordingLog log,
+        TemporaryDirectory directory) =>
+        new(scheduler, log, [directory.Path], () => Sid);
+
+    private static ScheduledTaskInfo OwnedInfo(string exePath, string arguments = "--autostart") =>
+        new(
+            exePath,
+            arguments,
+            ScheduledTaskContract.RunLevelHighest,
+            ScheduledTaskContract.LogonTypeInteractiveToken,
+            Sid,
+            ActionCount: 1,
+            TriggerCount: 1,
+            ScheduledTaskContract.LogonTriggerType);
 
     private static string CreateExecutable(string directory)
     {
@@ -339,57 +544,76 @@ public sealed class AutostartManagerTests
         return path;
     }
 
-    /// <summary>Models Task Scheduler: the task exists flag flips on Create and Delete.</summary>
-    private sealed class TaskState
+    private sealed class FakeTaskScheduler : ITaskScheduler
     {
-        public bool Exists { get; set; }
+        public ScheduledTaskInfo? Current { get; set; }
 
-        public int CreateExitCode { get; set; }
+        public List<ScheduledTaskSpec> Registered { get; } = new();
 
-        public int DeleteExitCode { get; set; }
+        public int FindCalls { get; private set; }
 
-        public bool QueryIgnoresCreate { get; set; }
+        public int DeleteCalls { get; private set; }
 
-        public string? CapturedXml { get; private set; }
+        public Exception? FindError { get; set; }
 
-        public Func<string, string[], ProcessResult> Handle() => (fileName, args) =>
+        public Exception? RegisterError { get; set; }
+
+        public Exception? DeleteError { get; set; }
+
+        /// <summary>Result stored by Register; null models a task that is absent on read-back.</summary>
+        public Func<ScheduledTaskSpec, ScheduledTaskInfo?>? RegistrationResult { get; set; }
+
+        /// <summary>When true, Delete leaves the task in place to model an unverified delete.</summary>
+        public bool DeleteLeavesTask { get; set; }
+
+        public ScheduledTaskInfo? Find(string taskName)
         {
-            if (!string.Equals(fileName, "schtasks.exe", StringComparison.Ordinal))
+            FindCalls++;
+
+            if (FindError is not null)
             {
-                return new ProcessResult(1, string.Empty, "unexpected executable", TimedOut: false);
+                throw FindError;
             }
 
-            switch (args[0])
+            return Current;
+        }
+
+        public void Register(string taskName, ScheduledTaskSpec spec)
+        {
+            Registered.Add(spec);
+
+            if (RegisterError is not null)
             {
-                case "/Query":
-                    return new ProcessResult(Exists ? 0 : 1, string.Empty, string.Empty, TimedOut: false);
-
-                case "/Create":
-                    if (args.Length != 6 || args[1] != "/TN" || args[3] != "/XML" || args[5] != "/F")
-                    {
-                        return new ProcessResult(1, string.Empty, "bad arguments", TimedOut: false);
-                    }
-
-                    CapturedXml = File.Exists(args[4]) ? File.ReadAllText(args[4]) : null;
-
-                    if (CreateExitCode == 0 && !QueryIgnoresCreate)
-                    {
-                        Exists = true;
-                    }
-
-                    return new ProcessResult(CreateExitCode, string.Empty, string.Empty, TimedOut: false);
-
-                case "/Delete":
-                    if (DeleteExitCode == 0)
-                    {
-                        Exists = false;
-                    }
-
-                    return new ProcessResult(DeleteExitCode, string.Empty, string.Empty, TimedOut: false);
-
-                default:
-                    return new ProcessResult(1, string.Empty, "unknown verb", TimedOut: false);
+                throw RegisterError;
             }
-        };
+
+            Current = RegistrationResult is null ? InfoFrom(spec) : RegistrationResult(spec);
+        }
+
+        public void Delete(string taskName)
+        {
+            DeleteCalls++;
+
+            if (DeleteError is not null)
+            {
+                throw DeleteError;
+            }
+
+            if (!DeleteLeavesTask)
+            {
+                Current = null;
+            }
+        }
+
+        private static ScheduledTaskInfo InfoFrom(ScheduledTaskSpec spec) =>
+            new(
+                spec.ExecutablePath,
+                spec.Arguments,
+                ScheduledTaskContract.RunLevelHighest,
+                ScheduledTaskContract.LogonTypeInteractiveToken,
+                spec.UserId,
+                ActionCount: 1,
+                TriggerCount: 1,
+                ScheduledTaskContract.LogonTriggerType);
     }
 }

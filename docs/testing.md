@@ -471,29 +471,37 @@ Steps:
    start it from there (elevated, as usual).
 2. Click `Start with Windows`. Confirm the item is checked afterwards.
 3. From an elevated prompt run
-   `schtasks /Query /TN NetDiscTray /XML` and read the task definition.
+   `Get-ScheduledTask -TaskName NetDiscTray | Format-List Principal, Triggers, Actions, Settings`
+   (or `schtasks /Query /TN NetDiscTray /XML`) and inspect the task definition.
 4. Sign out and sign back in. Confirm the tray appears without a dialog.
 5. Click `Start with Windows` again to clear the check mark.
 6. Run `schtasks /Query /TN NetDiscTray` again.
+7. Optional conflict check: create a different task with the same name
+   (`schtasks /Create /TN NetDiscTray /TR "notepad.exe" /SC ONLOGON /F`),
+   click `Start with Windows`, then delete that task
+   (`schtasks /Delete /TN NetDiscTray /F`).
 
 Expected:
 
 - Step 2: `autostart.enabled task=NetDiscTray` and
-  `tray.autostart enabled=true outcome=Completed`; `%LOCALAPPDATA%\NetDiscTray`
-  has no leftover `autostart-task.xml`.
-- Step 3: `LogonTrigger` enabled, principal `<UserId>` is the SID
-  (`S-1-5-...`), `<RunLevel>HighestAvailable</RunLevel>`,
-  `<LogonType>InteractiveToken</LogonType>`, `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
-  `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, command points
-  at the Program Files path and arguments are `--autostart`. No user name appears
-  in the XML.
+  `tray.autostart enabled=true outcome=Completed`; no `autostart-task.xml` or
+  other task definition file exists under `%LOCALAPPDATA%\NetDiscTray`.
+- Step 3: the logon trigger is enabled, principal `UserId` is the SID
+  (`S-1-5-...`), `RunLevel` is `HighestAvailable`, `LogonType` is
+  `InteractiveToken`, `ExecutionTimeLimit` is `PT0S`, `MultipleInstances` is
+  `IgnoreNew`, and there is one action (path at the Program Files executable,
+  arguments `--autostart`) and one trigger. No user name appears in the
+  definition.
 - Step 4: the tray starts silently (`app.start` in the log; no "already running"
   dialog).
 - Step 5: `autostart.disabled task=NetDiscTray`; step 6 exits non-zero.
+- Step 7: a failure dialog appears, the log has `autostart.task_conflict`, the
+  existing decoy task is left unchanged rather than overwritten, and no
+  `autostart.enabled` is logged.
 - While the change is in flight, `Start with Windows` and `Exit` are greyed out.
 
-Record: the XML principal and trigger lines, whether logon started the tray, and
-the check mark state after each click.
+Record: the principal, action and trigger lines, whether logon started the
+tray, the check mark state after each click, and the conflict result in step 7.
 
 ### TC-24 About dialog
 

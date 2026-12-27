@@ -74,10 +74,12 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
   current user (named by SID, not by user name) with the highest privileges
   available to that user - not as SYSTEM, which would need a different
-  principal; unchecking deletes the task. Only an executable inside Program
-  Files is accepted, because a task elevated to the user's token pointing at a
-  user-writable directory would let anything replace the executable and run
-  elevated at the next logon.
+  principal; unchecking deletes the task. The task is registered in memory
+  through the Task Scheduler COM API, so no task definition file is written and
+  a different task with the same name is reported instead of overwritten. Only
+  an executable inside Program Files is accepted, because a task elevated to
+  the user's token pointing at a user-writable directory would let anything
+  replace the executable and run elevated at the next logon.
 - **Shows its version.** `About` in the tray menu opens a dialog with the build
   version and a clickable link to the GitHub repository. Local builds from a
   working tree with uncommitted changes append `-dirty` to the version.

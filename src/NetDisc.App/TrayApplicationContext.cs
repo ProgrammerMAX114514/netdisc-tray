@@ -414,8 +414,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     // Exit is unavailable while a switch or an autostart change runs. Leaving
     // mid-switch drops the rest of the operation and the rollback that would
-    // restore it; leaving mid-autostart can strand the temporary task XML and
-    // an unverified task.
+    // restore it; leaving mid-autostart creates an unverified task.
     private void UpdateExitItem() => _exitItem.Enabled = !_switching && !_autostartBusy;
 
     private void SetIcon(TrayIconState state) => _icon.Icon = _icons[state];

@@ -380,26 +380,29 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 1. 把发布的 `NetDiscTray.exe` 复制到 `%ProgramFiles%\NetDiscTray\`，从该位置以管理员身份启动。
 2. 点击 `Start with Windows`，确认随后菜单项被勾选。
-3. 在提权终端执行 `schtasks /Query /TN NetDiscTray /XML` 查看任务定义。
+3. 在提权终端执行 `Get-ScheduledTask -TaskName NetDiscTray | Format-List Principal, Triggers, Actions, Settings`（或 `schtasks /Query /TN NetDiscTray /XML`）查看任务定义。
 4. 注销并重新登录，确认托盘出现且没有弹窗。
 5. 再次点击 `Start with Windows` 取消勾选。
 6. 再执行一次 `schtasks /Query /TN NetDiscTray`。
+7. 可选的冲突检查：创建一个同名但定义不同的任务（`schtasks /Create /TN NetDiscTray /TR "notepad.exe" /SC ONLOGON /F`），点击 `Start with Windows`，随后删除该任务（`schtasks /Delete /TN NetDiscTray /F`）。
 
 预期：
 
 - 第 2 步：日志出现 `autostart.enabled task=NetDiscTray` 与
-  `tray.autostart enabled=true outcome=Completed`；`%LOCALAPPDATA%\NetDiscTray`
-  不留 `autostart-task.xml`。
-- 第 3 步：`LogonTrigger` 启用，主体 `<UserId>` 是 SID（`S-1-5-...`），
-  `<RunLevel>HighestAvailable</RunLevel>`、`<LogonType>InteractiveToken</LogonType>`、
-  `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`、
-  `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`，命令指向 Program
-  Files 路径，参数为 `--autostart`。XML 中不出现用户名。
+  `tray.autostart enabled=true outcome=Completed`；`%LOCALAPPDATA%\NetDiscTray` 下
+  不留 `autostart-task.xml` 或任何任务定义文件。
+- 第 3 步：登录触发器启用，主体 `UserId` 是 SID（`S-1-5-...`），`RunLevel` 为
+  `HighestAvailable`、`LogonType` 为 `InteractiveToken`、`ExecutionTimeLimit`
+  为 `PT0S`、`MultipleInstances` 为 `IgnoreNew`，只有一个动作（路径为 Program
+  Files 中的可执行文件，参数为 `--autostart`）与一个触发器；定义中不出现用户名。
 - 第 4 步：托盘静默启动（日志有 `app.start`，没有“已在运行”对话框）。
 - 第 5 步：`autostart.disabled task=NetDiscTray`；第 6 步退出码非零。
+- 第 7 步：弹出失败对话框，日志出现 `autostart.task_conflict`，原有同名任务保持
+  不变（未被覆盖），不出现 `autostart.enabled`。
 - 变更进行中，`Start with Windows` 与 `Exit` 都是灰的。
 
-记录：XML 中的主体与触发器行、登录是否启动了托盘，以及每次点击后的勾选状态。
+记录：主体、动作与触发器行、登录是否启动了托盘、每次点击后的勾选状态，以及第 7 步
+的冲突结果。
 
 ### TC-24 About 对话框
 
