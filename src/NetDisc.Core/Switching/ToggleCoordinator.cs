@@ -30,6 +30,12 @@ namespace NetDisc.Core.Switching;
 /// Rollback runs without the caller's cancellation token: a cancelled rollback
 /// would leave the machine in the state rollback exists to prevent.
 /// </para>
+/// <para>
+/// Enablement is three-valued. An observation that did not read the WMI device
+/// view, or an adapter whose device state is unknown, never counts as enabled,
+/// never counts as restored, and never clears the journal: the operation fails
+/// closed and the journal stays for the next attempt.
+/// </para>
 /// </remarks>
 public sealed class ToggleCoordinator : IDisposable
 {
@@ -43,6 +49,8 @@ public sealed class ToggleCoordinator : IDisposable
     private readonly object _stateLock = new();
 
     private ToggleState _state = ToggleState.Connected;
+    private bool _incompleteObservationLogged;
+    private bool _unknownStateLogged;
 
     /// <summary>Creates a coordinator.</summary>
     /// <param name="catalog">Adapter source.</param>
@@ -73,6 +81,20 @@ public sealed class ToggleCoordinator : IDisposable
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _sessionProbe = sessionProbe;
         _allowRemoteSession = allowRemoteSession;
+    }
+
+    private enum VerificationOutcome
+    {
+        AllEnabled,
+        NotAllEnabled,
+        Unknown,
+    }
+
+    private enum EnableAllOutcome
+    {
+        Succeeded,
+        Failed,
+        Unknown,
     }
 
     /// <summary>Current state.</summary>
@@ -111,11 +133,11 @@ public sealed class ToggleCoordinator : IDisposable
 
             SetState(ToggleState.Disconnecting);
 
-            IReadOnlyList<AdapterSnapshot> snapshots;
+            AdapterEnumeration observation;
 
             try
             {
-                snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+                observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -124,7 +146,23 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
             }
 
-            var targets = SelectTargets(snapshots);
+            if (!observation.IsComplete)
+            {
+                LogObservationIncomplete("disconnect", observation);
+                SetState(ToggleState.Connected);
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.UnexpectedFailure, "wmi_unavailable");
+            }
+
+            NoteCompleteObservation();
+
+            if (HasUnknownIncludedState(observation))
+            {
+                LogUnknownState("disconnect");
+                SetState(ToggleState.Connected);
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.UnexpectedFailure, "state_unknown");
+            }
+
+            var targets = SelectTargets(observation.Snapshots);
 
             if (targets.Count == 0)
             {
@@ -152,9 +190,9 @@ public sealed class ToggleCoordinator : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    var rollbackSucceeded = await RollbackAsync(disabled).ConfigureAwait(false);
-                    var cancelledBackOnline = rollbackSucceeded
-                        && await AllEnabledAsync(targets).ConfigureAwait(false);
+                    var rollbackOutcome = await RollbackAsync(disabled).ConfigureAwait(false);
+                    var cancelledBackOnline = rollbackOutcome == EnableAllOutcome.Succeeded
+                        && await AllEnabledAsync(targets).ConfigureAwait(false) == VerificationOutcome.AllEnabled;
 
                     if (cancelledBackOnline)
                     {
@@ -182,7 +220,7 @@ public sealed class ToggleCoordinator : IDisposable
                     ("outcome", result.Outcome.ToString()),
                     ("detail", result.Detail));
 
-                var restored = await RollbackAsync(disabled).ConfigureAwait(false);
+                var rollback = await RollbackAsync(disabled).ConfigureAwait(false);
 
                 // Rollback reporting success only means the enable commands were
                 // accepted. The state has to be read back: a command can report
@@ -194,8 +232,10 @@ public sealed class ToggleCoordinator : IDisposable
                 // none: a verification that stops halfway cannot tell a
                 // restored machine from a half-restored one, and that answer is
                 // what decides whether the journal survives.
-                var backOnline = restored
-                    && await AllEnabledAsync(targets).ConfigureAwait(false);
+                var verification = rollback == EnableAllOutcome.Succeeded
+                    ? await AllEnabledAsync(targets).ConfigureAwait(false)
+                    : VerificationOutcome.Unknown;
+                var backOnline = verification == VerificationOutcome.AllEnabled;
 
                 if (backOnline)
                 {
@@ -206,9 +246,10 @@ public sealed class ToggleCoordinator : IDisposable
                 }
                 else
                 {
-                    // At least one target may still be disabled. Keep the
-                    // journal, which records every target, so the next start
-                    // enables exactly what this operation could have disabled.
+                    // At least one target may still be disabled, or the state
+                    // could not be confirmed. Keep the journal, which records
+                    // every target, so the next start enables exactly what this
+                    // operation could have disabled.
                     SetState(ToggleState.Faulted);
                 }
 
@@ -276,10 +317,28 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "no adapter to enable");
             }
 
-            if (!await EnableAllAsync(targets).ConfigureAwait(false))
+            var enabled = await EnableAllAsync(targets).ConfigureAwait(false);
+
+            if (enabled != EnableAllOutcome.Succeeded)
             {
+                _log.LogWarning("toggle.reconnect_incomplete", ("detail", enabled.ToString()));
                 SetState(ToggleState.Faulted);
-                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, null);
+                return new ToggleResult(
+                    ToggleState.Faulted,
+                    ToggleOutcome.PartialFailure,
+                    enabled == EnableAllOutcome.Unknown ? "observation_incomplete" : null);
+            }
+
+            var verification = await AllEnabledAsync(targets).ConfigureAwait(false);
+
+            if (verification != VerificationOutcome.AllEnabled)
+            {
+                _log.LogWarning("toggle.reconnect_unverified", ("detail", verification.ToString()));
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(
+                    ToggleState.Faulted,
+                    ToggleOutcome.PartialFailure,
+                    verification == VerificationOutcome.Unknown ? "observation_incomplete" : "verify");
             }
 
             _journal.Clear();
@@ -304,6 +363,8 @@ public sealed class ToggleCoordinator : IDisposable
     /// so it is never called implicitly. It runs through the same gate and the
     /// same switcher as a switch; the journal survives unless every target is
     /// verified enabled, because keeping it is what lets the next start retry.
+    /// An incomplete or unknown observation fails closed instead of reporting
+    /// that there was nothing to do.
     /// </remarks>
     public async Task<ToggleResult> ForceEnableAllAsync(CancellationToken cancellationToken = default)
     {
@@ -316,11 +377,11 @@ public sealed class ToggleCoordinator : IDisposable
         {
             SetState(ToggleState.Reconnecting);
 
-            IReadOnlyList<AdapterSnapshot> snapshots;
+            AdapterEnumeration observation;
 
             try
             {
-                snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+                observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -329,11 +390,27 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name);
             }
 
+            if (!observation.IsComplete)
+            {
+                LogObservationIncomplete("force_enable_all", observation);
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, "observation_incomplete");
+            }
+
+            NoteCompleteObservation();
+
+            if (HasUnknownIncludedState(observation))
+            {
+                LogUnknownState("force_enable_all");
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, "state_unknown");
+            }
+
             var targets = new List<SwitchTarget>();
 
-            foreach (var snapshot in snapshots)
+            foreach (var snapshot in observation.Snapshots)
             {
-                if (snapshot.Classification.Include && !snapshot.IsEnabled)
+                if (snapshot.Classification.Include && snapshot.EnabledState == AdapterEnabledState.Disabled)
                 {
                     targets.Add(SwitchTarget.From(snapshot));
                 }
@@ -343,10 +420,15 @@ public sealed class ToggleCoordinator : IDisposable
             {
                 _log.LogWarning("toggle.force_enable_started", ("adapters", targets.Count));
 
-                if (!await EnableAllAsync(targets).ConfigureAwait(false))
+                var enabled = await EnableAllAsync(targets).ConfigureAwait(false);
+
+                if (enabled != EnableAllOutcome.Succeeded)
                 {
                     SetState(ToggleState.Faulted);
-                    return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "force enable incomplete");
+                    return new ToggleResult(
+                        ToggleState.Faulted,
+                        ToggleOutcome.PartialFailure,
+                        enabled == EnableAllOutcome.Unknown ? "observation_incomplete" : "force enable incomplete");
                 }
             }
 
@@ -356,11 +438,22 @@ public sealed class ToggleCoordinator : IDisposable
             // still disabled is not cleared on the strength of other adapters.
             var recorded = ReadRecordedTargets();
 
-            if (recorded.Count > 0 && !await AllEnabledAsync(recorded).ConfigureAwait(false))
+            if (recorded.Count > 0)
             {
-                _log.LogWarning("toggle.force_enable_recorded_still_disabled", ("adapters", recorded.Count));
-                SetState(ToggleState.Faulted);
-                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "recorded adapter still disabled");
+                var verification = await AllEnabledAsync(recorded).ConfigureAwait(false);
+
+                if (verification == VerificationOutcome.Unknown)
+                {
+                    SetState(ToggleState.Faulted);
+                    return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "observation_incomplete");
+                }
+
+                if (verification == VerificationOutcome.NotAllEnabled)
+                {
+                    _log.LogWarning("toggle.force_enable_recorded_still_disabled", ("adapters", recorded.Count));
+                    SetState(ToggleState.Faulted);
+                    return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "recorded adapter still disabled");
+                }
             }
 
             _journal.Clear();
@@ -439,10 +532,26 @@ public sealed class ToggleCoordinator : IDisposable
             SetState(ToggleState.Reconnecting);
             _log.LogWarning("toggle.recovering_on_start", ("adapters", targets.Count));
 
-            if (!await EnableAllAsync(targets).ConfigureAwait(false))
+            var enabled = await EnableAllAsync(targets).ConfigureAwait(false);
+
+            if (enabled != EnableAllOutcome.Succeeded)
             {
                 SetState(ToggleState.Faulted);
-                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "recovery incomplete");
+                return new ToggleResult(
+                    ToggleState.Faulted,
+                    ToggleOutcome.PartialFailure,
+                    enabled == EnableAllOutcome.Unknown ? "observation_incomplete" : "recovery incomplete");
+            }
+
+            var verification = await AllEnabledAsync(targets).ConfigureAwait(false);
+
+            if (verification != VerificationOutcome.AllEnabled)
+            {
+                SetState(ToggleState.Faulted);
+                return new ToggleResult(
+                    ToggleState.Faulted,
+                    ToggleOutcome.PartialFailure,
+                    verification == VerificationOutcome.Unknown ? "observation_incomplete" : "recovery incomplete");
             }
 
             _journal.Clear();
@@ -458,22 +567,25 @@ public sealed class ToggleCoordinator : IDisposable
 
     /// <summary>
     /// Reconciles the state against an observation of the adapters. It never
-    /// changes an adapter: when every adapter the journal records is enabled
-    /// again, or gone, the record no longer describes the machine, so it is
-    /// dropped and the state returns to connected.
+    /// changes an adapter: when a complete observation shows every adapter the
+    /// journal records is enabled again, or gone, the record no longer describes
+    /// the machine, so it is dropped and the state returns to connected.
     /// </summary>
     /// <remarks>
     /// The user can enable an adapter from Device Manager while the tool runs,
     /// and a USB adapter can be unplugged. Without this the tray would keep
-    /// claiming a disconnect that no longer exists until the next start. A
-    /// journal that cannot be read, or one that still matches the device state,
-    /// leaves the state alone. <see cref="ToggleState.Faulted"/> in particular
-    /// is not cleared here: it means the last operation did not finish cleanly,
-    /// and only an explicit request or the next start may claim otherwise.
+    /// claiming a disconnect that no longer exists until the next start. An
+    /// observation that is incomplete or shows an unknown state leaves the
+    /// journal and the state alone: absence of evidence is not evidence that the
+    /// adapters are back. A journal that cannot be read, or one that still
+    /// matches the device state, leaves the state alone too.
+    /// <see cref="ToggleState.Faulted"/> in particular is not cleared here: it
+    /// means the last operation did not finish cleanly, and only an explicit
+    /// request or the next start may claim otherwise.
     /// </remarks>
-    public ToggleResult Observe(IReadOnlyList<AdapterSnapshot> snapshots)
+    public ToggleResult Observe(AdapterEnumeration observation)
     {
-        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(observation);
 
         if (!_gate.Wait(0))
         {
@@ -505,7 +617,21 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "empty journal");
             }
 
-            var stillDisabled = CountDisabled(snapshots, targets);
+            if (!observation.IsComplete)
+            {
+                LogObservationIncomplete("observe", observation);
+                return new ToggleResult(current, ToggleOutcome.NothingToDo, "observation_incomplete");
+            }
+
+            NoteCompleteObservation();
+
+            var (stillDisabled, hasUnknown) = CountDisabled(observation.Snapshots, targets);
+
+            if (hasUnknown)
+            {
+                LogUnknownState("observe");
+                return new ToggleResult(current, ToggleOutcome.NothingToDo, "state_unknown");
+            }
 
             if (stillDisabled > 0)
             {
@@ -518,10 +644,10 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(State, ToggleOutcome.NothingToDo, null);
             }
 
-            // Every adapter the journal names is enabled again or gone. Keeping
-            // the record would make the next start enable adapters that are
-            // already on, and the tray would keep offering a reconnect for a
-            // disconnect that no longer exists.
+            // Every adapter the journal names is enabled again or gone, and the
+            // observation was complete. Keeping the record would make the next
+            // start enable adapters that are already on, and the tray would keep
+            // offering a reconnect for a disconnect that no longer exists.
             _journal.Clear();
             _log.LogInfo("toggle.observed_restored", ("adapters", targets.Count));
             SetState(ToggleState.Connected);
@@ -533,21 +659,35 @@ public sealed class ToggleCoordinator : IDisposable
         }
     }
 
-    private static int CountDisabled(IReadOnlyList<AdapterSnapshot> snapshots, List<SwitchTarget> targets)
+    private static (int Disabled, bool HasUnknown) CountDisabled(
+        IReadOnlyList<AdapterSnapshot> snapshots,
+        List<SwitchTarget> targets)
     {
         var disabled = 0;
+        var unknown = false;
 
         foreach (var target in targets)
         {
             var snapshot = Find(snapshots, target);
 
-            if (snapshot is not null && !snapshot.IsEnabled)
+            if (snapshot is null)
             {
-                disabled++;
+                continue;
+            }
+
+            switch (snapshot.EnabledState)
+            {
+                case AdapterEnabledState.Disabled:
+                    disabled++;
+                    break;
+
+                case AdapterEnabledState.Unknown:
+                    unknown = true;
+                    break;
             }
         }
 
-        return disabled;
+        return (disabled, unknown);
     }
 
     private static List<SwitchTarget> SelectTargets(IReadOnlyList<AdapterSnapshot> snapshots)
@@ -556,7 +696,7 @@ public sealed class ToggleCoordinator : IDisposable
 
         foreach (var snapshot in snapshots)
         {
-            if (snapshot.Classification.Include && snapshot.IsEnabled)
+            if (snapshot.Classification.Include && snapshot.EnabledState == AdapterEnabledState.Enabled)
             {
                 targets.Add(SwitchTarget.From(snapshot));
             }
@@ -571,10 +711,17 @@ public sealed class ToggleCoordinator : IDisposable
 
         foreach (var entry in document.Entries)
         {
-            if (entry.WasEnabled)
+            if (entry is null || !entry.WasEnabled)
             {
-                targets.Add(new SwitchTarget(entry.InterfaceId, entry.ConnectionName, entry.PnpDeviceId));
+                continue;
             }
+
+            if (string.IsNullOrWhiteSpace(entry.InterfaceId) || string.IsNullOrWhiteSpace(entry.ConnectionName))
+            {
+                continue;
+            }
+
+            targets.Add(new SwitchTarget(entry.InterfaceId, entry.ConnectionName, entry.PnpDeviceId));
         }
 
         return targets;
@@ -608,9 +755,10 @@ public sealed class ToggleCoordinator : IDisposable
         }
     }
 
-    private async Task<bool> EnableAllAsync(List<SwitchTarget> targets)
+    private async Task<EnableAllOutcome> EnableAllAsync(List<SwitchTarget> targets)
     {
-        var allSucceeded = true;
+        var failed = false;
+        var unknown = false;
 
         foreach (var target in targets)
         {
@@ -633,36 +781,49 @@ public sealed class ToggleCoordinator : IDisposable
                 // The device is gone rather than disabled: a USB adapter that was
                 // unplugged, or one removed while the journal survived. Enabling
                 // it is impossible, and keeping the journal for it would pin the
-                // next start at Faulted forever.
+                // next start at Faulted forever. The switcher only reports
+                // AdapterNotFound from a complete observation.
                 _log.LogWarning("toggle.enable_missing", ("name", target.ConnectionName));
                 continue;
             }
 
-            if (!result.Succeeded)
+            if (result.Succeeded)
             {
-                allSucceeded = false;
-                _log.LogWarning(
-                    "toggle.enable_rejected",
-                    ("name", target.ConnectionName),
-                    ("outcome", result.Outcome.ToString()),
-                    ("detail", result.Detail));
+                continue;
             }
+
+            if (result.Outcome == SwitchOutcome.StateNotObserved && IsUnknownObservationDetail(result.Detail))
+            {
+                unknown = true;
+                _log.LogWarning(
+                    "toggle.enable_unknown",
+                    ("name", target.ConnectionName),
+                    ("detail", result.Detail));
+                continue;
+            }
+
+            failed = true;
+            _log.LogWarning(
+                "toggle.enable_rejected",
+                ("name", target.ConnectionName),
+                ("outcome", result.Outcome.ToString()),
+                ("detail", result.Detail));
         }
 
-        return allSucceeded;
+        return failed ? EnableAllOutcome.Failed : unknown ? EnableAllOutcome.Unknown : EnableAllOutcome.Succeeded;
     }
 
-    private async Task<bool> RollbackAsync(List<SwitchTarget> targets)
+    private async Task<EnableAllOutcome> RollbackAsync(List<SwitchTarget> targets)
     {
         if (targets.Count == 0)
         {
-            return true;
+            return EnableAllOutcome.Succeeded;
         }
 
         _log.LogWarning("toggle.rollback_started", ("adapters", targets.Count));
         var restored = await EnableAllAsync(targets).ConfigureAwait(false);
 
-        if (restored)
+        if (restored == EnableAllOutcome.Succeeded)
         {
             _log.LogInfo("toggle.rollback_completed", ("adapters", targets.Count));
         }
@@ -677,29 +838,69 @@ public sealed class ToggleCoordinator : IDisposable
     /// <summary>
     /// Reads the adapters back and reports whether every target is enabled. A
     /// target that is no longer present counts as restored, for the same reason
-    /// <see cref="EnableAllAsync"/> does not fail on it.
+    /// <see cref="EnableAllAsync"/> does not fail on it, but only a complete
+    /// observation can establish either fact.
     /// </summary>
     /// <remarks>
     /// This runs without the caller's cancellation token: it answers "is the
     /// machine back online", and a cancelled answer would be read as "no".
     /// </remarks>
-    private async Task<bool> AllEnabledAsync(List<SwitchTarget> targets)
+    private async Task<VerificationOutcome> AllEnabledAsync(List<SwitchTarget> targets)
     {
-        IReadOnlyList<AdapterSnapshot> snapshots;
+        AdapterEnumeration observation;
 
         try
         {
-            snapshots = await _catalog.EnumerateAsync().ConfigureAwait(false);
+            observation = await _catalog.EnumerateAsync().ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             // Not being able to read the state is not the same as the state being
             // restored, so the caller must keep the journal.
             _log.LogError("toggle.verify_failed", exception);
-            return false;
+            return VerificationOutcome.Unknown;
         }
 
-        return CountDisabled(snapshots, targets) == 0;
+        if (!observation.IsComplete)
+        {
+            LogObservationIncomplete("verify", observation);
+            _log.LogWarning("toggle.verify_incomplete", ("completeness", observation.Completeness.ToString()));
+            return VerificationOutcome.Unknown;
+        }
+
+        NoteCompleteObservation();
+
+        var (disabled, hasUnknown) = CountDisabled(observation.Snapshots, targets);
+
+        if (disabled > 0)
+        {
+            return VerificationOutcome.NotAllEnabled;
+        }
+
+        if (hasUnknown)
+        {
+            LogUnknownState("verify");
+            return VerificationOutcome.Unknown;
+        }
+
+        return VerificationOutcome.AllEnabled;
+    }
+
+    private static bool IsUnknownObservationDetail(string? detail) =>
+        string.Equals(detail, NetshAdapterSwitcher.ObservationIncompleteDetail, StringComparison.Ordinal)
+        || string.Equals(detail, NetshAdapterSwitcher.StateUnknownDetail, StringComparison.Ordinal);
+
+    private static bool HasUnknownIncludedState(AdapterEnumeration observation)
+    {
+        foreach (var snapshot in observation.Snapshots)
+        {
+            if (snapshot.Classification.Include && snapshot.EnabledState == AdapterEnabledState.Unknown)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static AdapterSnapshot? Find(IReadOnlyList<AdapterSnapshot> snapshots, SwitchTarget target)
@@ -718,6 +919,7 @@ public sealed class ToggleCoordinator : IDisposable
             }
 
             if (byInterfaceId is null
+                && !string.IsNullOrWhiteSpace(target.InterfaceId)
                 && string.Equals(
                     NormalizeId(facts.InterfaceId),
                     NormalizeId(target.InterfaceId),
@@ -730,7 +932,40 @@ public sealed class ToggleCoordinator : IDisposable
         return byInterfaceId;
     }
 
-    private static string NormalizeId(string value) => value.Trim().Trim('{', '}');
+    private static string NormalizeId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim().Trim('{', '}');
+
+    private void LogObservationIncomplete(string operation, AdapterEnumeration observation)
+    {
+        if (_incompleteObservationLogged)
+        {
+            return;
+        }
+
+        _incompleteObservationLogged = true;
+        _log.LogWarning(
+            "toggle.observation_incomplete",
+            ("operation", operation),
+            ("completeness", observation.Completeness.ToString()),
+            ("error", observation.Error));
+    }
+
+    private void LogUnknownState(string operation)
+    {
+        if (_unknownStateLogged)
+        {
+            return;
+        }
+
+        _unknownStateLogged = true;
+        _log.LogWarning("toggle.state_unknown", ("operation", operation));
+    }
+
+    private void NoteCompleteObservation()
+    {
+        _incompleteObservationLogged = false;
+        _unknownStateLogged = false;
+    }
 
     private bool RemoteSessionBlocksDisconnect() =>
         !_allowRemoteSession && _sessionProbe?.IsRemoteSession == true;

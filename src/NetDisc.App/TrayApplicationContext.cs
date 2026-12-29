@@ -51,7 +51,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _refreshQueued;
     private bool _disposed;
     private bool _autostartBusy;
-    private (ToggleState State, int Count, bool Switching)? _painted;
+    private (ToggleState State, int Count, bool Switching, bool Complete)? _painted;
 
     public TrayApplicationContext(
         IAppLog log,
@@ -244,11 +244,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </param>
     private async Task RefreshStatusAsync(bool announce)
     {
-        IReadOnlyList<AdapterSnapshot>? adapters = null;
+        AdapterEnumeration? observation = null;
 
         try
         {
-            adapters = await _catalog.EnumerateAsync().ConfigureAwait(false);
+            observation = await _catalog.EnumerateAsync().ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -257,25 +257,36 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         var state = _coordinator.State;
         var enabledPhysical = 0;
+        var unknownIncluded = false;
 
-        if (adapters is not null)
+        if (observation is not null)
         {
-            foreach (var adapter in adapters)
+            foreach (var adapter in observation.Snapshots)
             {
-                if (adapter.Classification.Include && adapter.IsEnabled)
+                if (!adapter.Classification.Include)
+                {
+                    continue;
+                }
+
+                if (adapter.EnabledState == AdapterEnabledState.Enabled)
                 {
                     enabledPhysical++;
+                }
+                else if (adapter.EnabledState == AdapterEnabledState.Unknown)
+                {
+                    unknownIncluded = true;
                 }
             }
 
             // The observation decides whether the journal still describes this
             // machine: an adapter enabled from Device Manager, or a USB adapter
             // that was unplugged, makes the record stale. Observe never changes
-            // an adapter, and a rejected call (a switch holds the gate) leaves
+            // an adapter, and an incomplete observation leaves the journal and
+            // the state alone. A rejected call (a switch holds the gate) leaves
             // the state as the switch reported it.
             try
             {
-                state = _coordinator.Observe(adapters).State;
+                state = _coordinator.Observe(observation).State;
             }
             catch (Exception exception)
             {
@@ -286,12 +297,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             {
                 _log.LogInfo(
                     "catalog.snapshot",
-                    ("adapters", adapters.Count),
-                    ("physical_enabled", enabledPhysical));
+                    ("adapters", observation.Snapshots.Count),
+                    ("physical_enabled", enabledPhysical),
+                    ("observation", observation.Completeness.ToString()));
             }
         }
 
-        PostUi(() => ApplyState(state, adapters is null ? null : enabledPhysical));
+        var trustworthyObservation = observation is not null && observation.IsComplete && !unknownIncluded;
+        PostUi(() => ApplyState(state, observation is null ? null : enabledPhysical, trustworthyObservation));
     }
 
     private void OnPollTick(object? sender, EventArgs e) => RequestRefresh();
@@ -349,17 +362,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
     }
 
     /// <summary>
-    /// Paints one tray state. A null adapter count means the enumeration failed;
-    /// the state still comes from the coordinator, so the menu does not claim a
-    /// connectivity the journal disagrees with.
+    /// Paints one tray state. A null adapter count or an incomplete observation
+    /// means the enumeration could not be trusted; the tray must not show a
+    /// green connected state then, so it shows that the adapter query failed
+    /// while the switch command still follows the coordinator's state.
     /// </summary>
-    private void ApplyState(ToggleState state, int? enabledPhysical)
+    private void ApplyState(ToggleState state, int? enabledPhysical, bool observationComplete)
     {
         // A poll repaints the same three controls every thirty seconds otherwise.
         // The busy flag is part of the key because it decides the menu item's
         // enabled state: leaving it out would keep the command greyed out after
-        // a switch whose result matched what was already on screen.
-        var key = (state, enabledPhysical ?? -1, _switching);
+        // a switch whose result matched what was already on screen. The
+        // observation quality is part of the key so a failed query is repainted
+        // once the next observation succeeds.
+        var key = (state, enabledPhysical ?? -1, _switching, observationComplete);
 
         if (_painted == key)
         {
@@ -397,13 +413,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 break;
 
             default:
-                SetIcon(TrayIconState.Connected);
-                _statusItem.Text = enabledPhysical is null
-                    ? Strings.StatusConnectedUnknown
-                    : Strings.StatusConnected(enabledPhysical.Value);
-                _icon.Text = enabledPhysical is null
-                    ? Strings.TooltipConnectedUnknown
-                    : Strings.TooltipConnected(enabledPhysical.Value);
+                if (!observationComplete)
+                {
+                    SetIcon(TrayIconState.Faulted);
+                    _statusItem.Text = Strings.StatusQueryFailed;
+                    _icon.Text = Strings.TooltipQueryFailed;
+                }
+                else
+                {
+                    SetIcon(TrayIconState.Connected);
+                    _statusItem.Text = enabledPhysical is null
+                        ? Strings.StatusConnectedUnknown
+                        : Strings.StatusConnected(enabledPhysical.Value);
+                    _icon.Text = enabledPhysical is null
+                        ? Strings.TooltipConnectedUnknown
+                        : Strings.TooltipConnected(enabledPhysical.Value);
+                }
+
                 _toggleItem.Text = Strings.MenuDisconnect;
                 _toggleItem.Enabled = !_switching;
                 break;

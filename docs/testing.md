@@ -36,8 +36,11 @@ run them after it and before reconnecting. TC-20 starts with at least one
 disabled physical adapter and the tray exited. TC-21 requires starting the tray
 inside a Remote Desktop session and does not take the machine offline. TC-22 and
 TC-23 exercise Start with Windows and do not touch adapters; TC-23 needs the
-executable copied into Program Files. Run TC-05 only from a local console, or on
-a machine whose loss of connectivity you can tolerate.
+executable copied into Program Files. TC-25 makes the WMI device view
+unavailable and must run only on a disposable virtual machine or a machine where
+stopping WMI is acceptable; it is not read-only and can break other tools while
+the service is stopped. Run TC-05 only from a local console, or on a machine
+whose loss of connectivity you can tolerate.
 
 ## Cases
 
@@ -54,7 +57,7 @@ Expected:
 
 - Exit code `0`, no elevation prompt, no UAC dialog.
 - The plan lists every included adapter with `keep`, each excluded one with
-  `skip` and a reason.
+  `skip` and a reason; the `plan` line ends with `observation=complete`.
 - `Get-NetAdapter` output is identical before and after.
 - No file appears or changes under `%LOCALAPPDATA%\NetDiscTray`.
 
@@ -69,7 +72,8 @@ Steps:
 2. Run it again after TC-05 (disconnected) if the tool is still built.
 
 Expected: exit code `0`, no prompt, and the output reports whether a state
-journal exists and what it contains. A missing journal is not an error.
+journal exists and what it contains, followed by `observation=complete` or
+`observation=incomplete`. A missing journal is not an error.
 
 ### TC-03 Launch from a fresh profile
 
@@ -523,6 +527,51 @@ Expected:
 - No adapter, journal or state file changes.
 
 Record: the exact version text and whether the link opened.
+
+### TC-25 Device view unavailable fails closed and keeps the journal
+
+Run this case only on a disposable virtual machine or a machine whose WMI service
+may be stopped; stopping WMI can break other tools. Use a local console.
+
+Steps:
+
+1. Start the tray, click `Disconnect`, and confirm the adapter is disabled and
+   `%LOCALAPPDATA%\NetDiscTray\state.json` exists. Leave the tray running.
+2. From an elevated prompt stop the WMI service, for example
+   `Stop-Service Winmgmt -Force`, or otherwise make the `Win32_NetworkAdapter`
+   query fail.
+3. Wait up to 30 seconds for the poll to refresh, then inspect the tray icon and
+   menu. Run the selftest with `--status` and `--plan`.
+4. Click `Reconnect` in the tray while WMI is still unavailable.
+5. Exit the tray, then from an elevated prompt run
+   `NetDiscTray.exe --force-enable-all` while WMI is still unavailable.
+6. Restore WMI (`Start-Service Winmgmt`), start the tray again, and let startup
+   reconciliation run (or click `Reconnect`).
+
+Expected:
+
+- Step 3: the tray shows the grey exclamation icon with
+  `Status: adapter query failed` and `NetDisc: adapter query failed`, not
+  green/connected. The log gains `catalog.wmi_failed` and
+  `toggle.observation_incomplete`, and shows no `toggle.observed_restored`.
+  `state.json` still exists and the adapter stays disabled.
+- Step 3: the selftest exits 0; `--status` prints
+  `state=disconnected journal=loaded observation=incomplete`, `--plan` includes
+  `observation=incomplete`, and neither changes any file.
+- Step 4: a failure dialog appears, the state is `Faulted`, the log has
+  `adapter.observation_incomplete` and no `toggle.reconnected`, the journal
+  stays, and the adapter stays disabled.
+- Step 5: `--force-enable-all` exits non-zero, logs
+  `toggle.observation_incomplete`, keeps `state.json`, and leaves the adapter
+  disabled.
+- Step 6: once WMI is restored the journal is recovered (start recovery logs
+  `toggle.recovered_on_start` and `app.recovery`, or `Reconnect` logs
+  `toggle.reconnected`), the journal is removed, and the adapter is enabled
+  again.
+
+Record: the tray status text and icon, the exact selftest lines, the
+`--force-enable-all` exit code, whether the journal survived each step, and when
+the adapter came back.
 
 ## Recovering without the tray
 

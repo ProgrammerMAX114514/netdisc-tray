@@ -82,25 +82,42 @@ and the deletion is confirmed. Unchecking the item deletes the task only if its
 definition still has that shape; a conflicting task is reported rather than
 removed.
 
+Adapter enablement is three-valued: enabled, disabled and unknown. Only the
+WMI device view can report enabled or disabled; an interface with no device row,
+a null `NetEnabled`, a failed WMI query or a partial read yields unknown, and a
+failed WMI read is recorded as `catalog.wmi_failed`. An unknown state or an
+incomplete observation is never treated as enabled or restored: disconnecting,
+reconnecting, startup reconciliation, the background refresh and
+`--force-enable-all` fail closed, keep the journal, and report a failure instead
+of claiming success. The tray shows `Status: adapter query failed` rather than
+connected when the observation is incomplete, and a target counts as restored or
+gone only when a complete observation shows it so.
+
 Reconnecting and startup reconciliation both read the journal and enable exactly
 the adapters it records. With no journal, neither path enables anything: an
 explicit reconnect reports that it has no record, and a start does not touch the
 machine. Enabling every disabled adapter instead would also undo a disable the
-user made outside this tool, and the tool has no way to tell the two apart.
+user made outside this tool, and the tool has no way to tell the two apart. The
+journal is cleared only after a complete observation confirms every recorded
+adapter is enabled or gone.
 
 A background refresh, triggered by network address events and a thirty second
 poll, re-reads the adapter state. It reconciles and never writes an adapter: when
-every adapter the journal records is enabled again or is gone, the record is
-dropped and the state returns to connected, and a missing journal changes
-nothing. The only things that run a switching command remain the switch command,
-startup reconciliation and the explicit reset below.
+a complete observation shows every adapter the journal records is enabled again
+or is gone, the record is dropped and the state returns to connected, and a
+missing journal changes nothing. An incomplete observation or an unknown target
+state leaves the journal and the state alone. The only things that run a
+switching command remain the switch command, startup reconciliation and the
+explicit reset below.
 
 An explicit reset is available as `NetDiscTray.exe --force-enable-all`. It
-enables every disabled adapter the classifier includes, including one the user
-disabled outside this tool, and removes the journal once all of them are
-verified enabled. It never runs implicitly and needs the tray to be exited first;
-when another instance holds the single-instance mutex it does nothing and says
-so.
+enables every adapter the classifier includes whose state a complete observation
+reports as disabled, including one the user disabled outside this tool, and
+removes the journal once all of them and every recorded adapter are verified
+enabled. An incomplete observation or an unknown included state exits non-zero
+and keeps the journal. It never runs implicitly and needs the tray to be exited
+first; when another instance holds the single-instance mutex it does nothing and
+says so.
 
 One asymmetry is worth stating plainly: the executable manifest requests
 administrator rights, so the process runs with a high integrity token at all

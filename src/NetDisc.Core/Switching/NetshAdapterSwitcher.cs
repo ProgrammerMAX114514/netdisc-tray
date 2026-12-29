@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,28 +20,55 @@ namespace NetDisc.Core.Switching;
 /// The exit code is not treated as the result. A command can report success while
 /// the device stays in its previous state, and it can report failure after the
 /// change already happened. The adapter is first resolved again by PnP device id,
-/// so a connection renamed since the target was chosen is still found.
+/// so a connection renamed since the target was chosen is still found. An
+/// adapter whose enablement state is unknown, or an observation that could not
+/// read the WMI device view, is never turned into success: the call returns
+/// <see cref="SwitchOutcome.StateNotObserved"/> without running a command.
 /// </remarks>
 public sealed class NetshAdapterSwitcher : IAdapterSwitcher
 {
+    /// <summary>Detail used when the device view was not complete enough to act on.</summary>
+    internal const string ObservationIncompleteDetail = "observation_incomplete";
+
+    /// <summary>Detail used when the target adapter's enablement state is unknown.</summary>
+    internal const string StateUnknownDetail = "state_unknown";
+
     private const string NetshExecutable = "netsh.exe";
     private const string PnpUtilExecutable = "pnputil.exe";
     private const int MaxDetailLength = 200;
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan ObservationTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan ObservationInterval = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan DefaultObservationTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultObservationInterval = TimeSpan.FromMilliseconds(400);
 
     private readonly IProcessRunner _runner;
     private readonly IAdapterCatalog _catalog;
     private readonly IAppLog _log;
+    private readonly TimeSpan _observationTimeout;
+    private readonly TimeSpan _observationInterval;
 
     /// <summary>Creates a switcher that runs commands through <paramref name="runner"/>.</summary>
     public NetshAdapterSwitcher(IProcessRunner runner, IAdapterCatalog catalog, IAppLog log)
+        : this(runner, catalog, log, DefaultObservationTimeout, DefaultObservationInterval)
+    {
+    }
+
+    internal NetshAdapterSwitcher(
+        IProcessRunner runner,
+        IAdapterCatalog catalog,
+        IAppLog log,
+        TimeSpan observationTimeout,
+        TimeSpan observationInterval)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(observationTimeout, TimeSpan.Zero, nameof(observationTimeout));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(observationInterval, TimeSpan.Zero, nameof(observationInterval));
+
+        _observationTimeout = observationTimeout;
+        _observationInterval = observationInterval;
     }
 
     /// <inheritdoc />
@@ -51,14 +79,28 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
     {
         ArgumentNullException.ThrowIfNull(target);
 
-        var snapshot = await FindAsync(target, cancellationToken).ConfigureAwait(false);
+        var observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+
+        if (!observation.IsComplete)
+        {
+            _log.LogWarning("adapter.observation_incomplete", ("name", target.ConnectionName));
+            return new SwitchResult(SwitchOutcome.StateNotObserved, null, ObservationIncompleteDetail);
+        }
+
+        var snapshot = FindSnapshot(observation.Snapshots, target);
 
         if (snapshot is null)
         {
             return new SwitchResult(SwitchOutcome.AdapterNotFound, null, null);
         }
 
-        if (snapshot.IsEnabled == enabled)
+        if (snapshot.EnabledState == AdapterEnabledState.Unknown)
+        {
+            _log.LogWarning("adapter.state_unknown", ("name", target.ConnectionName));
+            return new SwitchResult(SwitchOutcome.StateNotObserved, null, StateUnknownDetail);
+        }
+
+        if ((snapshot.EnabledState == AdapterEnabledState.Enabled) == enabled)
         {
             return new SwitchResult(SwitchOutcome.AlreadyInDesiredState, null, null);
         }
@@ -73,9 +115,10 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
                 "connection name is empty or contains a control character or a quote");
         }
 
+        var pnpDeviceId = snapshot.Facts.PnpDeviceId;
         var netsh = await RunNetshAsync(target, connectionName, enabled, cancellationToken).ConfigureAwait(false);
 
-        if (netsh.Succeeded || !enabled || string.IsNullOrWhiteSpace(target.PnpDeviceId))
+        if (netsh.Succeeded || !enabled || string.IsNullOrWhiteSpace(pnpDeviceId))
         {
             return netsh;
         }
@@ -92,7 +135,7 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
             ("name", connectionName),
             ("outcome", netsh.Outcome.ToString()));
 
-        var fallback = await EnableWithPnpUtilAsync(target, target.PnpDeviceId, cancellationToken).ConfigureAwait(false);
+        var fallback = await EnableWithPnpUtilAsync(target, pnpDeviceId, cancellationToken).ConfigureAwait(false);
 
         return fallback.Succeeded ? fallback : netsh;
     }
@@ -206,10 +249,8 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
         return new SwitchResult(SwitchOutcome.Succeeded, result.ExitCode, null);
     }
 
-    private async Task<AdapterSnapshot?> FindAsync(SwitchTarget target, CancellationToken cancellationToken)
+    private static AdapterSnapshot? FindSnapshot(IReadOnlyList<AdapterSnapshot> snapshots, SwitchTarget target)
     {
-        var snapshots = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
-
         AdapterSnapshot? byInterfaceId = null;
 
         foreach (var snapshot in snapshots)
@@ -224,6 +265,7 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
             }
 
             if (byInterfaceId is null
+                && !string.IsNullOrWhiteSpace(target.InterfaceId)
                 && string.Equals(
                     NormalizeId(facts.InterfaceId),
                     NormalizeId(target.InterfaceId),
@@ -238,18 +280,24 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
 
     private async Task<bool> WaitForStateAsync(SwitchTarget target, bool enabled, CancellationToken cancellationToken)
     {
-        var deadline = DateTime.UtcNow + ObservationTimeout;
+        var desired = enabled ? AdapterEnabledState.Enabled : AdapterEnabledState.Disabled;
+        var deadline = DateTime.UtcNow + _observationTimeout;
 
         while (DateTime.UtcNow < deadline)
         {
-            var snapshot = await FindAsync(target, cancellationToken).ConfigureAwait(false);
+            var observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
 
-            if (snapshot is not null && snapshot.IsEnabled == enabled)
+            if (observation.IsComplete)
             {
-                return true;
+                var snapshot = FindSnapshot(observation.Snapshots, target);
+
+                if (snapshot is not null && snapshot.EnabledState == desired)
+                {
+                    return true;
+                }
             }
 
-            await Task.Delay(ObservationInterval, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(_observationInterval, cancellationToken).ConfigureAwait(false);
         }
 
         return false;
@@ -273,7 +321,8 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
         return true;
     }
 
-    private static string NormalizeId(string value) => value.Trim().Trim('{', '}');
+    private static string NormalizeId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim().Trim('{', '}');
 
     private static string? FirstLine(string standardOutput, string standardError)
     {

@@ -7,6 +7,19 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+### Fixed
+
+- Adapter enablement is three-valued (enabled, disabled, unknown) and each
+  enumeration reports completeness. A missing WMI device row, a null
+  `NetEnabled`, a failed WMI query or a partial read is unknown instead of
+  falling back to enabled. Incomplete observations and unknown states fail
+  closed across disconnect, reconnect, startup recovery, `Observe`, rollback
+  verification and `--force-enable-all`: no switch is reported successful, the
+  journal is kept, and the tray shows `Status: adapter query failed` instead of
+  connected. `NetshAdapterSwitcher` only acts on and verifies a known state from
+  a complete observation, and the `pnputil` fallback uses the PnP id from the
+  live snapshot.
+
 ### Security
 
 - `Start with Windows` registers the logon task in memory through the Task

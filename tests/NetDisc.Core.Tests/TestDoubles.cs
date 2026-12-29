@@ -14,7 +14,7 @@ internal sealed class MutableAdapter
     public MutableAdapter(string connectionName, bool enabled, string? pnpDeviceId = null)
     {
         ConnectionName = connectionName;
-        Enabled = enabled;
+        EnabledState = enabled ? AdapterEnabledState.Enabled : AdapterEnabledState.Disabled;
         PnpDeviceId = pnpDeviceId
             ?? "PCI\\VEN_8086&DEV_" + connectionName.Length.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
         InterfaceId = "{" + Guid.NewGuid().ToString().ToUpperInvariant() + "}";
@@ -26,7 +26,13 @@ internal sealed class MutableAdapter
 
     public string PnpDeviceId { get; }
 
-    public bool Enabled { get; set; }
+    public AdapterEnabledState EnabledState { get; set; }
+
+    public bool Enabled
+    {
+        get => EnabledState == AdapterEnabledState.Enabled;
+        set => EnabledState = value ? AdapterEnabledState.Enabled : AdapterEnabledState.Disabled;
+    }
 
     public AdapterClassification Classification { get; set; } = AdapterClassification.Keep(AdapterConfidence.High);
 
@@ -39,7 +45,7 @@ internal sealed class MutableAdapter
             PnpDeviceId,
             PhysicalAdapter: true,
             HasMacAddress: true),
-        Enabled,
+        EnabledState,
         Classification);
 }
 
@@ -50,6 +56,12 @@ internal sealed class FakeCatalog : IAdapterCatalog
 
     public int EnumerateCount { get; private set; }
 
+    public AdapterEnumerationCompleteness Completeness { get; set; } = AdapterEnumerationCompleteness.Complete;
+
+    public string? EnumerationError { get; set; }
+
+    public Exception? EnumerateError { get; set; }
+
     public MutableAdapter Add(string connectionName, bool enabled, string? pnpDeviceId = null)
     {
         var adapter = new MutableAdapter(connectionName, enabled, pnpDeviceId);
@@ -57,10 +69,15 @@ internal sealed class FakeCatalog : IAdapterCatalog
         return adapter;
     }
 
-    public ValueTask<IReadOnlyList<AdapterSnapshot>> EnumerateAsync(CancellationToken cancellationToken = default)
+    public ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         EnumerateCount++;
+
+        if (EnumerateError is not null)
+        {
+            throw EnumerateError;
+        }
 
         var snapshots = new List<AdapterSnapshot>(Adapters.Count);
 
@@ -69,7 +86,7 @@ internal sealed class FakeCatalog : IAdapterCatalog
             snapshots.Add(adapter.ToSnapshot());
         }
 
-        return ValueTask.FromResult<IReadOnlyList<AdapterSnapshot>>(snapshots);
+        return ValueTask.FromResult(new AdapterEnumeration(snapshots, Completeness, EnumerationError));
     }
 }
 

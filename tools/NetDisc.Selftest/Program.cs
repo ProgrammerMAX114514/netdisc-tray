@@ -33,7 +33,7 @@ try
 
     if (status)
     {
-        WriteStatus();
+        WriteStatus(report);
     }
 
     if (requirePhysical && !report.Adapters.Any(adapter => adapter.Include && adapter.Confidence == "High"))
@@ -56,13 +56,13 @@ catch (Exception exception) when (exception is not OutOfMemoryException)
 // anything, not even a file in the state directory.
 static void WritePlan(SelfTestReport report)
 {
-    var disable = report.Adapters.Where(adapter => adapter.Include && adapter.IsEnabled).ToList();
+    var disable = report.Adapters.Where(adapter => adapter.Include && adapter.IsEnabled == true).ToList();
     var journal = ReadJournal();
 
     Console.Out.WriteLine(
         string.Create(
             CultureInfo.InvariantCulture,
-            $"plan would_disable={disable.Count} would_restore={journal.Restorable.Count} journal={journal.Status}"));
+            $"plan would_disable={disable.Count} would_restore={journal.Restorable.Count} journal={journal.Status} observation={report.Observation}"));
 
     foreach (var adapter in disable)
     {
@@ -81,7 +81,7 @@ static void WritePlan(SelfTestReport report)
     }
 }
 
-static void WriteStatus()
+static void WriteStatus(SelfTestReport report)
 {
     var journal = ReadJournal();
     var state = journal.Status switch
@@ -92,7 +92,9 @@ static void WriteStatus()
     };
 
     Console.Out.WriteLine(
-        string.Create(CultureInfo.InvariantCulture, $"state={state} journal={journal.Status}"));
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"state={state} journal={journal.Status} observation={report.Observation}"));
 }
 
 static (string Status, List<JournalEntry> Restorable) ReadJournal()

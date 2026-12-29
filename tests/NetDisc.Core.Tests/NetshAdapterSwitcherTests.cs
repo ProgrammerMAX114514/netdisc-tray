@@ -219,11 +219,11 @@ public sealed class NetshAdapterSwitcherTests
     }
 
     [Fact]
-    public async Task DoesNotFallBackWhenTheTargetHasNoPnpDeviceId()
+    public async Task DoesNotFallBackWhenTheLiveSnapshotHasNoPnpDeviceId()
     {
         var catalog = new FakeCatalog();
-        var adapter = catalog.Add("Ethernet", enabled: false);
-        var target = new SwitchTarget(adapter.InterfaceId, adapter.ConnectionName, null);
+        var adapter = catalog.Add("Ethernet", enabled: false, pnpDeviceId: string.Empty);
+        var target = new SwitchTarget(adapter.InterfaceId, adapter.ConnectionName, @"PCI\VEN_STALE");
         var runner = new FakeProcessRunner(catalog)
         {
             Result = new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false),
@@ -236,6 +236,136 @@ public sealed class NetshAdapterSwitcherTests
         Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
         Assert.Single(runner.Calls);
         Assert.Equal("netsh.exe", runner.Calls[0].FileName);
+    }
+
+    [Fact]
+    public async Task FallsBackToTheLiveSnapshotPnpIdWhenTheTargetCarriesADifferentOne()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var target = new SwitchTarget(adapter.InterfaceId, adapter.ConnectionName, @"PCI\VEN_STALE");
+        var runner = new FakeProcessRunner(catalog)
+        {
+            Behaviour = (fileName, _) =>
+            {
+                if (fileName == "netsh.exe")
+                {
+                    return new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false);
+                }
+
+                adapter.Enabled = true;
+                return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            },
+        };
+
+        var result = await CreateSwitcher(runner, catalog, new RecordingLog())
+            .SetEnabledAsync(target, enabled: true);
+
+        Assert.Equal(SwitchOutcome.Succeeded, result.Outcome);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.Equal("pnputil.exe", runner.Calls[1].FileName);
+        Assert.Equal(["/enable-device", adapter.PnpDeviceId], runner.Calls[1].Arguments);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DoesNotActOnAnIncompleteObservation(bool enabled)
+    {
+        var catalog = new FakeCatalog
+        {
+            Completeness = AdapterEnumerationCompleteness.InterfacesOnly,
+            EnumerationError = "InvalidOperationException",
+        };
+        var adapter = catalog.Add("Ethernet", enabled: !enabled);
+        var runner = new FakeProcessRunner(catalog);
+        var log = new RecordingLog();
+
+        var result = await CreateSwitcher(runner, catalog, log)
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled);
+
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.Empty(runner.Calls);
+        Assert.Equal(!enabled, adapter.Enabled);
+        Assert.True(log.Contains("adapter.observation_incomplete"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DoesNotActOnOrReportAlreadyInDesiredStateForAnUnknownState(bool enabled)
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: !enabled);
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var runner = new FakeProcessRunner(catalog);
+        var log = new RecordingLog();
+
+        var result = await CreateSwitcher(runner, catalog, log)
+            .SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled);
+
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Equal("state_unknown", result.Detail);
+        Assert.Empty(runner.Calls);
+        Assert.Equal(AdapterEnabledState.Unknown, adapter.EnabledState);
+        Assert.True(log.Contains("adapter.state_unknown"));
+    }
+
+    [Fact]
+    public async Task DoesNotTreatAnUnknownStateAsObservedAfterTheCommand()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            AppliesStateChange = false,
+            Behaviour = (_, _) =>
+            {
+                adapter.EnabledState = AdapterEnabledState.Unknown;
+                return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            },
+        };
+        var switcher = new NetshAdapterSwitcher(
+            runner,
+            catalog,
+            new RecordingLog(),
+            TimeSpan.FromMilliseconds(80),
+            TimeSpan.FromMilliseconds(10));
+
+        var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Single(runner.Calls);
+    }
+
+    [Fact]
+    public async Task DoesNotTreatAnIncompleteObservationAsObservedAfterTheCommand()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            AppliesStateChange = false,
+            Behaviour = (_, _) =>
+            {
+                adapter.EnabledState = AdapterEnabledState.Disabled;
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                catalog.EnumerationError = "InvalidOperationException";
+                return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            },
+        };
+        var switcher = new NetshAdapterSwitcher(
+            runner,
+            catalog,
+            new RecordingLog(),
+            TimeSpan.FromMilliseconds(80),
+            TimeSpan.FromMilliseconds(10));
+
+        var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Single(runner.Calls);
     }
 
     private static NetshAdapterSwitcher CreateSwitcher(
