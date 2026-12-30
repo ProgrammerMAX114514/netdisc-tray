@@ -76,10 +76,12 @@ makes a test pass.
 7. **Processes are started in exactly two places, always with an argument list.**
    `TrayApplicationContext.TryStartShell` opens the log directory and the About
    dialog's repository link through the shell. `ProcessRunner` runs the
-   switching tools (`netsh.exe` and, as an enable fallback, `pnputil.exe`).
-   The logon task is registered through the Task Scheduler COM API, not by
-   starting a process. Do not add a third site and never concatenate a command
-   line.
+   switching tools (`netsh.exe` and, as an enable fallback, `pnputil.exe`) by
+   absolute paths under the system directory (normally
+   `%SystemRoot%\System32`), with that directory as the working directory. The
+   logon task is registered through the Task Scheduler COM API, not by starting
+   a process. Do not add a third site, never concatenate a command line, and
+   never start a tool by a bare or relative name.
 8. **Text is ASCII and assets are generated.** Every tracked file is ASCII except
    files whose name contains `.zh`; `tools/text_hygiene.py` also enforces a final
    newline, no trailing whitespace and LF line endings, so a "just add a Chinese

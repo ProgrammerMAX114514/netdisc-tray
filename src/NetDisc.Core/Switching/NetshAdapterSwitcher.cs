@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NetDisc.Core.Adapters;
@@ -33,8 +34,11 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
     /// <summary>Detail used when the target adapter's enablement state is unknown.</summary>
     internal const string StateUnknownDetail = "state_unknown";
 
-    private const string NetshExecutable = "netsh.exe";
-    private const string PnpUtilExecutable = "pnputil.exe";
+    private static readonly string NetshExecutable =
+        Path.Combine(Environment.SystemDirectory, "netsh.exe");
+
+    private static readonly string PnpUtilExecutable =
+        Path.Combine(Environment.SystemDirectory, "pnputil.exe");
     private const int MaxDetailLength = 200;
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
