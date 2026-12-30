@@ -150,7 +150,7 @@ public sealed class ToggleCoordinator : IDisposable
             {
                 LogObservationIncomplete("disconnect", observation);
                 SetState(ToggleState.Connected);
-                return new ToggleResult(ToggleState.Connected, ToggleOutcome.UnexpectedFailure, "wmi_unavailable");
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.UnexpectedFailure, "observation_incomplete");
             }
 
             NoteCompleteObservation();

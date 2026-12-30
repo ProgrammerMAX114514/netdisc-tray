@@ -70,8 +70,11 @@ recovery finds an adapter the tool disabled itself.
 Each enumeration carries completeness: `Complete` when both views were read,
 `InterfacesOnly` when the WMI device view failed, `DevicesOnly` when the network
 stack failed, and `Failed` when neither could be read. A failed WMI query logs
-`catalog.wmi_failed` and discards any partial device rows, so every interface
-becomes `Unknown` instead of keeping a half-read answer. Every caller treats an
+`catalog.wmi_failed` in the tray (the selftest has no log and reports
+`observation=incomplete` with `observation_error`) and discards any partial
+device rows, so every interface becomes `Unknown` instead of keeping a half-read
+answer. When both views fail, `Error` carries both exception type names. Every
+caller treats an
 incomplete observation or an unknown target state as unusable: no switch is
 reported successful, the journal is not cleared, the tray shows that the adapter
 query failed, and `--force-enable-all` exits non-zero while keeping the journal.
@@ -110,7 +113,11 @@ so.
    the connection does not exist; the PnP id comes from the fresh snapshot, not
    from the target record, and the fallback result is verified the same way.
    Only an enable has the fallback: a disable that fails leaves the adapter as it
-   was, and the journal record stays accurate.
+   was, and the journal record stays accurate. When the re-read window expires,
+   the result is `StateNotObserved` with `observation_incomplete` if the last
+   observation was incomplete or `state_unknown` if the target state was
+   unknown; a complete observation showing the target in a known but unchanged
+   state carries no detail.
 4. A connection name that is empty, contains a control character or contains a
    quote is refused before any process starts.
 5. If a step fails, the adapters already changed are enabled again without the

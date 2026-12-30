@@ -60,6 +60,10 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // Any other failure is an unavailable view, not a reason to guess:
+            // callers fail closed on the incomplete observation, and only the
+            // exception type name is logged so no device identifier can leak
+            // through a message. Out of memory is not a view failure.
             interfaceError = exception;
             log?.LogWarning("catalog.interfaces_failed", ("error", exception.GetType().Name));
         }
@@ -90,7 +94,7 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                 : new AdapterEnumeration(
                     Array.Empty<AdapterSnapshot>(),
                     AdapterEnumerationCompleteness.Failed,
-                    devices.Error.GetType().Name);
+                    CombineErrors(interfaceError, devices.Error));
         }
 
         if (devices.Error is not null)
@@ -108,6 +112,11 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
             Merge(interfaces, devices.Devices),
             AdapterEnumerationCompleteness.Complete);
     }
+
+    private static string CombineErrors(Exception? interfaceError, Exception deviceError) =>
+        interfaceError is null
+            ? deviceError.GetType().Name
+            : $"{interfaceError.GetType().Name}; {deviceError.GetType().Name}";
 
     /// <summary>
     /// Combines the two views into one classified list. Split from the WMI and
@@ -241,7 +250,8 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         {
             // The caller receives the failure and marks the observation
             // incomplete; a partial dictionary is discarded so no half-read
-            // device row can be mistaken for a fact.
+            // device row can be mistaken for a fact. Only the exception type
+            // name is kept or logged, never the message.
             return new DeviceReadResult(EmptyDevices(), exception);
         }
     }

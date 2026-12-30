@@ -188,10 +188,17 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
             return new SwitchResult(SwitchOutcome.CommandFailed, result.ExitCode, detail);
         }
 
-        if (!await WaitForStateAsync(target, enabled, cancellationToken).ConfigureAwait(false))
+        var wait = await WaitForStateAsync(target, enabled, cancellationToken).ConfigureAwait(false);
+
+        if (wait != WaitOutcome.Observed)
         {
-            _log.LogWarning("adapter.state_not_observed", ("name", connectionName), ("enabled", enabled));
-            return new SwitchResult(SwitchOutcome.StateNotObserved, result.ExitCode, null);
+            var detail = DetailFor(wait);
+            _log.LogWarning(
+                "adapter.state_not_observed",
+                ("name", connectionName),
+                ("enabled", enabled),
+                ("detail", detail));
+            return new SwitchResult(SwitchOutcome.StateNotObserved, result.ExitCode, detail);
         }
 
         _log.LogInfo("adapter.switched", ("name", connectionName), ("enabled", enabled));
@@ -239,10 +246,16 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
             return new SwitchResult(SwitchOutcome.CommandFailed, result.ExitCode, detail);
         }
 
-        if (!await WaitForStateAsync(target, enabled: true, cancellationToken).ConfigureAwait(false))
+        var wait = await WaitForStateAsync(target, enabled: true, cancellationToken).ConfigureAwait(false);
+
+        if (wait != WaitOutcome.Observed)
         {
-            _log.LogWarning("adapter.fallback_state_not_observed", ("name", connectionName));
-            return new SwitchResult(SwitchOutcome.StateNotObserved, result.ExitCode, null);
+            var detail = DetailFor(wait);
+            _log.LogWarning(
+                "adapter.fallback_state_not_observed",
+                ("name", connectionName),
+                ("detail", detail));
+            return new SwitchResult(SwitchOutcome.StateNotObserved, result.ExitCode, detail);
         }
 
         _log.LogInfo("adapter.switched", ("name", connectionName), ("enabled", true));
@@ -278,29 +291,53 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
         return byInterfaceId;
     }
 
-    private async Task<bool> WaitForStateAsync(SwitchTarget target, bool enabled, CancellationToken cancellationToken)
+    private static string? DetailFor(WaitOutcome outcome) => outcome switch
+    {
+        WaitOutcome.ObservationIncomplete => ObservationIncompleteDetail,
+        WaitOutcome.StateUnknown => StateUnknownDetail,
+        _ => null,
+    };
+
+    private async Task<WaitOutcome> WaitForStateAsync(SwitchTarget target, bool enabled, CancellationToken cancellationToken)
     {
         var desired = enabled ? AdapterEnabledState.Enabled : AdapterEnabledState.Disabled;
         var deadline = DateTime.UtcNow + _observationTimeout;
+        var outcome = WaitOutcome.TimedOut;
 
         while (DateTime.UtcNow < deadline)
         {
             var observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
 
-            if (observation.IsComplete)
+            if (!observation.IsComplete)
+            {
+                outcome = WaitOutcome.ObservationIncomplete;
+            }
+            else
             {
                 var snapshot = FindSnapshot(observation.Snapshots, target);
 
                 if (snapshot is not null && snapshot.EnabledState == desired)
                 {
-                    return true;
+                    return WaitOutcome.Observed;
                 }
+
+                outcome = snapshot is not null && snapshot.EnabledState == AdapterEnabledState.Unknown
+                    ? WaitOutcome.StateUnknown
+                    : WaitOutcome.TimedOut;
             }
 
             await Task.Delay(_observationInterval, cancellationToken).ConfigureAwait(false);
         }
 
-        return false;
+        return outcome;
+    }
+
+    private enum WaitOutcome
+    {
+        Observed,
+        TimedOut,
+        ObservationIncomplete,
+        StateUnknown,
     }
 
     private static bool IsSafeConnectionName(string name)

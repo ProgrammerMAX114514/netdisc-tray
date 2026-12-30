@@ -531,47 +531,64 @@ Record: the exact version text and whether the link opened.
 ### TC-25 Device view unavailable fails closed and keeps the journal
 
 Run this case only on a disposable virtual machine or a machine whose WMI service
-may be stopped; stopping WMI can break other tools. Use a local console.
+may be stopped; stopping WMI can break other tools. Use a local console. It first
+checks the query-failed display while the tray is connected, then the
+disconnected display and fail-closed paths while a journal is loaded.
 
 Steps:
 
-1. Start the tray, click `Disconnect`, and confirm the adapter is disabled and
-   `%LOCALAPPDATA%\NetDiscTray\state.json` exists. Leave the tray running.
-2. From an elevated prompt stop the WMI service, for example
+1. Start the tray while the machine is connected and no state journal exists.
+   From an elevated prompt stop the WMI service, for example
    `Stop-Service Winmgmt -Force`, or otherwise make the `Win32_NetworkAdapter`
    query fail.
-3. Wait up to 30 seconds for the poll to refresh, then inspect the tray icon and
+2. Wait up to 30 seconds for the poll to refresh, then inspect the tray icon and
    menu. Run the selftest with `--status` and `--plan`.
-4. Click `Reconnect` in the tray while WMI is still unavailable.
-5. Exit the tray, then from an elevated prompt run
+3. Restore WMI (`Start-Service Winmgmt`) and wait for the next poll; the tray
+   returns to the green connected display.
+4. Click `Disconnect`, and confirm the adapter is disabled and
+   `%LOCALAPPDATA%\NetDiscTray\state.json` exists. Leave the tray running.
+5. Stop the WMI service again.
+6. Wait up to 30 seconds for the poll to refresh, then inspect the tray icon,
+   menu and selftest `--status` / `--plan`.
+7. Click `Reconnect` in the tray while WMI is still unavailable.
+8. Exit the tray, then from an elevated prompt run
    `NetDiscTray.exe --force-enable-all` while WMI is still unavailable.
-6. Restore WMI (`Start-Service Winmgmt`), start the tray again, and let startup
+9. Restore WMI (`Start-Service Winmgmt`), start the tray again, and let startup
    reconciliation run (or click `Reconnect`).
 
 Expected:
 
-- Step 3: the tray shows the grey exclamation icon with
+- Step 2: the tray shows the grey exclamation icon with
   `Status: adapter query failed` and `NetDisc: adapter query failed`, not
   green/connected. The log gains `catalog.wmi_failed` and
-  `toggle.observation_incomplete`, and shows no `toggle.observed_restored`.
-  `state.json` still exists and the adapter stays disabled.
-- Step 3: the selftest exits 0; `--status` prints
+  `toggle.observation_incomplete`, and `state.json` stays absent. The selftest
+  exits 0; `--status` prints
+  `state=connected journal=missing observation=incomplete`, `--plan` includes
+  `observation=incomplete`, and neither changes any file.
+- Step 4: `state.json` exists and the adapter is disabled.
+- Step 6: the loaded journal still describes disabled adapters, so the tray
+  keeps the disconnected display - red icon, `Status: disconnected`, tooltip
+  `NetDisc: disconnected` - and does not paint the query-failed display over it;
+  that display belongs to a connected state. The log gains `catalog.wmi_failed`
+  and `toggle.observation_incomplete` and shows no `toggle.observed_restored`;
+  `state.json` still exists and the adapter stays disabled. The selftest exits
+  0; `--status` prints
   `state=disconnected journal=loaded observation=incomplete`, `--plan` includes
   `observation=incomplete`, and neither changes any file.
-- Step 4: a failure dialog appears, the state is `Faulted`, the log has
+- Step 7: a failure dialog appears, the state is `Faulted`, the log has
   `adapter.observation_incomplete` and no `toggle.reconnected`, the journal
   stays, and the adapter stays disabled.
-- Step 5: `--force-enable-all` exits non-zero, logs
+- Step 8: `--force-enable-all` exits non-zero, logs
   `toggle.observation_incomplete`, keeps `state.json`, and leaves the adapter
   disabled.
-- Step 6: once WMI is restored the journal is recovered (start recovery logs
+- Step 9: once WMI is restored the journal is recovered (start recovery logs
   `toggle.recovered_on_start` and `app.recovery`, or `Reconnect` logs
   `toggle.reconnected`), the journal is removed, and the adapter is enabled
   again.
 
-Record: the tray status text and icon, the exact selftest lines, the
-`--force-enable-all` exit code, whether the journal survived each step, and when
-the adapter came back.
+Record: the tray status text and icon in steps 2 and 6, the exact selftest
+lines, the `--force-enable-all` exit code, whether the journal survived each
+step, and when the adapter came back.
 
 ## Recovering without the tray
 

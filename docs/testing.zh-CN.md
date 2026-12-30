@@ -425,26 +425,30 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 ### TC-25 设备视图不可用时失败关闭并保留状态日志
 
-仅在一次性虚拟机或允许停止 WMI 服务的机器上执行本用例；停止 WMI 可能影响其他工具。使用本地控制台。
+仅在一次性虚拟机或允许停止 WMI 服务的机器上执行本用例；停止 WMI 可能影响其他工具。使用本地控制台。先验证已连接状态下的查询失败显示，再验证加载状态日志后的断开显示与失败关闭路径。
 
 步骤：
 
-1. 启动托盘，点击 `Disconnect`，确认网卡已禁用且 `%LOCALAPPDATA%\NetDiscTray\state.json` 存在。保持托盘运行。
-2. 在提权终端停止 WMI 服务，例如 `Stop-Service Winmgmt -Force`，或用其他方式让 `Win32_NetworkAdapter` 查询失败。
-3. 等待最多 30 秒让轮询刷新，然后查看托盘图标与菜单。运行自检的 `--status` 与 `--plan`。
-4. WMI 仍不可用时，在托盘点击 `Reconnect`。
-5. 退出托盘，在 WMI 仍不可用时从提权终端运行 `NetDiscTray.exe --force-enable-all`。
-6. 恢复 WMI（`Start-Service Winmgmt`），重新启动托盘并让启动对账执行（或点击 `Reconnect`）。
+1. 在机器已连接且没有状态日志时启动托盘。在提权终端停止 WMI 服务，例如 `Stop-Service Winmgmt -Force`，或用其他方式让 `Win32_NetworkAdapter` 查询失败。
+2. 等待最多 30 秒让轮询刷新，然后查看托盘图标与菜单。运行自检的 `--status` 与 `--plan`。
+3. 恢复 WMI（`Start-Service Winmgmt`），等待下一次轮询，托盘回到绿色已连接显示。
+4. 点击 `Disconnect`，确认网卡已禁用且 `%LOCALAPPDATA%\NetDiscTray\state.json` 存在。保持托盘运行。
+5. 再次停止 WMI 服务。
+6. 等待最多 30 秒让轮询刷新，然后查看托盘图标、菜单与自检的 `--status` / `--plan`。
+7. WMI 仍不可用时，在托盘点击 `Reconnect`。
+8. 退出托盘，在 WMI 仍不可用时从提权终端运行 `NetDiscTray.exe --force-enable-all`。
+9. 恢复 WMI（`Start-Service Winmgmt`），重新启动托盘并让启动对账执行（或点击 `Reconnect`）。
 
 预期：
 
-- 第 3 步：托盘显示灰色感叹号图标、`Status: adapter query failed` 与 `NetDisc: adapter query failed`，不显示绿色已连接。日志出现 `catalog.wmi_failed` 与 `toggle.observation_incomplete`，不出现 `toggle.observed_restored`；`state.json` 仍存在，网卡仍禁用。
-- 第 3 步：自检退出码 0，`--status` 输出 `state=disconnected journal=loaded observation=incomplete`，`--plan` 带 `observation=incomplete`，两者都不改动任何文件。
-- 第 4 步：弹出失败对话框，状态为 `Faulted`，日志出现 `adapter.observation_incomplete`、不出现 `toggle.reconnected`，状态日志保留，网卡仍禁用。
-- 第 5 步：`--force-enable-all` 退出码非零，日志出现 `toggle.observation_incomplete`，保留 `state.json`，网卡仍禁用。
-- 第 6 步：WMI 恢复后日志被恢复（启动对账日志出现 `toggle.recovered_on_start` 与 `app.recovery`，或 `Reconnect` 日志出现 `toggle.reconnected`），状态日志被删除，网卡重新启用。
+- 第 2 步：托盘显示灰色感叹号图标、`Status: adapter query failed` 与 `NetDisc: adapter query failed`，不显示绿色已连接。日志出现 `catalog.wmi_failed` 与 `toggle.observation_incomplete`，`state.json` 仍不存在。自检退出码 0，`--status` 输出 `state=connected journal=missing observation=incomplete`，`--plan` 带 `observation=incomplete`，两者都不改动任何文件。
+- 第 4 步：`state.json` 存在且网卡已禁用。
+- 第 6 步：加载的状态日志仍描述已禁用的网卡，因此托盘保持断开显示——红色图标、`Status: disconnected`、提示 `NetDisc: disconnected`——不会把查询失败显示覆盖上去；该显示只属于已连接状态。日志出现 `catalog.wmi_failed` 与 `toggle.observation_incomplete`，不出现 `toggle.observed_restored`；`state.json` 仍存在，网卡仍禁用。自检退出码 0，`--status` 输出 `state=disconnected journal=loaded observation=incomplete`，`--plan` 带 `observation=incomplete`，两者都不改动任何文件。
+- 第 7 步：弹出失败对话框，状态为 `Faulted`，日志出现 `adapter.observation_incomplete`、不出现 `toggle.reconnected`，状态日志保留，网卡仍禁用。
+- 第 8 步：`--force-enable-all` 退出码非零，日志出现 `toggle.observation_incomplete`，保留 `state.json`，网卡仍禁用。
+- 第 9 步：WMI 恢复后日志被恢复（启动对账日志出现 `toggle.recovered_on_start` 与 `app.recovery`，或 `Reconnect` 日志出现 `toggle.reconnected`），状态日志被删除，网卡重新启用。
 
-记录：托盘状态文字与图标、自检输出的确切行、`--force-enable-all` 的退出码、每一步之后状态日志是否仍在，以及网卡何时恢复。
+记录：第 2 步与第 6 步的托盘状态文字与图标、自检输出的确切行、`--force-enable-all` 的退出码、每一步之后状态日志是否仍在，以及网卡何时恢复。
 
 ## 托盘不可用时如何恢复
 

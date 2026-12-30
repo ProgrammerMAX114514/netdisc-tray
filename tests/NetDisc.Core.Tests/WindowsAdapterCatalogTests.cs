@@ -192,7 +192,9 @@ public sealed class WindowsAdapterCatalogTests
 
         Assert.Equal(AdapterEnumerationCompleteness.Failed, enumeration.Completeness);
         Assert.Empty(enumeration.Snapshots);
-        Assert.Equal(nameof(System.Management.ManagementException), enumeration.Error);
+        Assert.Equal(
+            nameof(InvalidOperationException) + "; " + nameof(System.Management.ManagementException),
+            enumeration.Error);
         Assert.True(log.Contains("catalog.interfaces_failed"));
         Assert.True(log.Contains("catalog.wmi_failed"));
     }

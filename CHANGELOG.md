@@ -18,7 +18,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   journal is kept, and the tray shows `Status: adapter query failed` instead of
   connected. `NetshAdapterSwitcher` only acts on and verifies a known state from
   a complete observation, and the `pnputil` fallback uses the PnP id from the
-  live snapshot.
+  live snapshot. A command whose re-read window expires reports
+  `observation_incomplete` or `state_unknown` in its detail when the last
+  observation was incomplete or the target state was unknown; a known unchanged
+  state carries no detail. A disconnected state keeps its own display when the
+  observation is incomplete; only a connected state shows the query-failed
+  display.
 
 ### Security
 

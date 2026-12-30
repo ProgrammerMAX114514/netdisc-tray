@@ -85,12 +85,14 @@ removed.
 Adapter enablement is three-valued: enabled, disabled and unknown. Only the
 WMI device view can report enabled or disabled; an interface with no device row,
 a null `NetEnabled`, a failed WMI query or a partial read yields unknown, and a
-failed WMI read is recorded as `catalog.wmi_failed`. An unknown state or an
-incomplete observation is never treated as enabled or restored: disconnecting,
-reconnecting, startup reconciliation, the background refresh and
+failed WMI read is recorded as `catalog.wmi_failed` by the tray (the selftest has
+no log and reports `observation=incomplete` with `observation_error`). An unknown
+state or an incomplete observation is never treated as enabled or restored:
+disconnecting, reconnecting, startup reconciliation, the background refresh and
 `--force-enable-all` fail closed, keep the journal, and report a failure instead
-of claiming success. The tray shows `Status: adapter query failed` rather than
-connected when the observation is incomplete, and a target counts as restored or
+of claiming success. When the observation is incomplete, a connected state is
+shown as `Status: adapter query failed` rather than green, while disconnected,
+faulted and busy states keep their own display. A target counts as restored or
 gone only when a complete observation shows it so.
 
 Reconnecting and startup reconciliation both read the journal and enable exactly

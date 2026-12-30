@@ -336,6 +336,7 @@ public sealed class NetshAdapterSwitcherTests
         var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
 
         Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Equal("state_unknown", result.Detail);
         Assert.Single(runner.Calls);
     }
 
@@ -365,7 +366,72 @@ public sealed class NetshAdapterSwitcherTests
         var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
 
         Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Equal("observation_incomplete", result.Detail);
         Assert.Single(runner.Calls);
+    }
+
+    [Fact]
+    public async Task ReportsNoDetailWhenTheStateStaysKnownButUnchanged()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            AppliesStateChange = false,
+        };
+        var switcher = new NetshAdapterSwitcher(
+            runner,
+            catalog,
+            new RecordingLog(),
+            TimeSpan.FromMilliseconds(80),
+            TimeSpan.FromMilliseconds(10));
+
+        var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: false);
+
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Null(result.Detail);
+        Assert.Single(runner.Calls);
+        Assert.True(adapter.Enabled);
+    }
+
+    [Fact]
+    public async Task ClassifiesAnIncompleteObservationAfterTheFallbackToo()
+    {
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var runner = new FakeProcessRunner(catalog)
+        {
+            AppliesStateChange = false,
+            Behaviour = (fileName, _) =>
+            {
+                if (fileName == "netsh.exe")
+                {
+                    return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+                }
+
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                catalog.EnumerationError = "InvalidOperationException";
+                return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            },
+        };
+        var log = new RecordingLog();
+        var switcher = new NetshAdapterSwitcher(
+            runner,
+            catalog,
+            log,
+            TimeSpan.FromMilliseconds(80),
+            TimeSpan.FromMilliseconds(10));
+
+        var result = await switcher.SetEnabledAsync(SwitchTarget.From(adapter.ToSnapshot()), enabled: true);
+
+        // Both attempts fail to observe the new state; the netsh result is the
+        // one reported, and the fallback wait still classified its own timeout
+        // from the incomplete observation rather than a bare null.
+        Assert.Equal(SwitchOutcome.StateNotObserved, result.Outcome);
+        Assert.Null(result.Detail);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.True(log.Contains("adapter.state_not_observed"));
+        Assert.True(log.Contains("adapter.fallback_state_not_observed"));
     }
 
     private static NetshAdapterSwitcher CreateSwitcher(

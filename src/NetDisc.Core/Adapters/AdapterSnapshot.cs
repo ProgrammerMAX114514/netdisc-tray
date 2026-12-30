@@ -46,7 +46,7 @@ public sealed record AdapterSnapshot(
 /// <summary>One enumeration of the adapters and how complete it was.</summary>
 /// <param name="Snapshots">Adapters read from the available views.</param>
 /// <param name="Completeness">Which views were read successfully.</param>
-/// <param name="Error">Exception type name of the primary read failure, if any.</param>
+/// <param name="Error">Exception type names of the failed views, if any.</param>
 public sealed record AdapterEnumeration(
     IReadOnlyList<AdapterSnapshot> Snapshots,
     AdapterEnumerationCompleteness Completeness,

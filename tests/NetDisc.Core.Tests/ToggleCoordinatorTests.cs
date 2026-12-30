@@ -787,7 +787,7 @@ public sealed class ToggleCoordinatorTests
         var result = await coordinator.DisconnectAsync();
 
         Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
-        Assert.Equal("wmi_unavailable", result.Detail);
+        Assert.Equal("observation_incomplete", result.Detail);
         Assert.Equal(ToggleState.Connected, result.State);
         Assert.True(adapter.Enabled);
         Assert.Empty(switcher.Calls);
@@ -848,6 +848,33 @@ public sealed class ToggleCoordinatorTests
         {
             AppliesOnSuccess = false,
             Behaviour = (_, _) => new SwitchResult(SwitchOutcome.StateNotObserved, null, "observation_incomplete"),
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.enable_unknown"));
+    }
+
+    [Fact]
+    public async Task ReconnectTreatsAnUnknownStateAfterTheCommandAsAnIncompleteObservation()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (_, _) => new SwitchResult(SwitchOutcome.StateNotObserved, 0, "state_unknown"),
         };
         var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
         WriteJournal(journal, adapter);
