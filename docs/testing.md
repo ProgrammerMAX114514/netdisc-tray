@@ -560,9 +560,10 @@ Expected:
 
 - Step 2: the tray shows the grey exclamation icon with
   `Status: adapter query failed` and `NetDisc: adapter query failed`, not
-  green/connected. The log gains `catalog.wmi_failed` and
-  `toggle.observation_incomplete`, and `state.json` stays absent. The selftest
-  exits 0; `--status` prints
+  green/connected. The log gains `catalog.wmi_failed`; the coordinator does not
+  log `toggle.observation_incomplete` yet because there is no journal to
+  reconcile, and it starts from step 6 once a journal is loaded. `state.json`
+  stays absent. The selftest exits 0; `--status` prints
   `state=connected journal=missing observation=incomplete`, `--plan` includes
   `observation=incomplete`, and neither changes any file.
 - Step 4: `state.json` exists and the adapter is disabled.
@@ -570,9 +571,9 @@ Expected:
   keeps the disconnected display - red icon, `Status: disconnected`, tooltip
   `NetDisc: disconnected` - and does not paint the query-failed display over it;
   that display belongs to a connected state. The log gains `catalog.wmi_failed`
-  and `toggle.observation_incomplete` and shows no `toggle.observed_restored`;
-  `state.json` still exists and the adapter stays disabled. The selftest exits
-  0; `--status` prints
+  and, now that a journal is loaded, `toggle.observation_incomplete`; it shows
+  no `toggle.observed_restored`, `state.json` still exists and the adapter stays
+  disabled. The selftest exits 0; `--status` prints
   `state=disconnected journal=loaded observation=incomplete`, `--plan` includes
   `observation=incomplete`, and neither changes any file.
 - Step 7: a failure dialog appears, the state is `Faulted`, the log has
