@@ -95,6 +95,10 @@ WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `N
    完整观测中已不在机器上的目标视为已恢复，因为下次启动也无法启用它。回滚也失败
    或复核不完整则进入 `Faulted`，保留日志待下次启动处理。
 
+两个工具都以系统目录（通常为 `%SystemRoot%\System32`）下的绝对路径启动，
+`ProcessRunner` 始终把该目录设为子进程的工作目录，并拒绝相对路径或裸文件名启动
+请求，因此工作目录与搜索路径都无法重定向提权进程运行的工具。
+
 结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、
 `StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 与 pnputil 的本地化
 输出，只看退出码与观测到的状态。netsh 与回退都失败时，上报 netsh 的结果。

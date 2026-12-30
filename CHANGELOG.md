@@ -27,6 +27,11 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ### Security
 
+- The switching tools are started by absolute path under the system directory
+  (normally `%SystemRoot%\System32`), and `ProcessRunner` runs every child with
+  that directory as its working directory and rejects a relative or bare
+  executable name, so the working directory and search path cannot redirect an
+  elevated tool.
 - `Start with Windows` registers the logon task in memory through the Task
   Scheduler COM API instead of writing a task XML under `%LOCALAPPDATA%` and
   running `schtasks.exe /Create /XML`. The task is created with `TASK_CREATE`

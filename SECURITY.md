@@ -42,6 +42,12 @@ is rejected or the state does not change, the switcher falls back to
 `pnputil /enable-device <pnp device id>` and re-reads the device state. The Exit
 command is disabled while a switch runs.
 
+Both tools are started by absolute path under the system directory (normally
+`%SystemRoot%\System32`), and `ProcessRunner` launches every child with that
+directory as its working directory and rejects a relative or bare executable
+name. The working directory and the search path therefore cannot redirect a tool
+the elevated process runs.
+
 Disconnecting is refused inside a Remote Desktop session. The session flag is
 read through `GetSystemMetrics(SM_REMOTESESSION)` before the journal is written
 and before any adapter is touched: the request returns `RemoteSessionBlocked`,

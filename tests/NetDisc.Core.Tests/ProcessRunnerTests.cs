@@ -35,7 +35,7 @@ public sealed class ProcessRunnerTests
     [Fact]
     public async Task CapturesStandardOutputAndExitCode()
     {
-        var result = await RunAsync(["cmd.exe", "/d", "/c", "echo", "hello"]);
+        var result = await RunAsync([SystemBinary("cmd.exe"), "/d", "/c", "echo", "hello"]);
 
         Assert.False(result.TimedOut);
         Assert.Equal(
@@ -48,7 +48,7 @@ public sealed class ProcessRunnerTests
     [Fact]
     public async Task ReportsANonZeroExitCodeWithoutTreatingItAsATimeout()
     {
-        var result = await RunAsync(["cmd.exe", "/d", "/c", "exit", "7"]);
+        var result = await RunAsync([SystemBinary("cmd.exe"), "/d", "/c", "exit", "7"]);
 
         Assert.False(result.TimedOut);
         Assert.Equal(7, result.ExitCode);
@@ -58,7 +58,7 @@ public sealed class ProcessRunnerTests
     [Fact]
     public async Task CapturesStandardError()
     {
-        var result = await RunAsync(["cmd.exe", "/d", "/c", "echo", "oops", "1>&2"]);
+        var result = await RunAsync([SystemBinary("cmd.exe"), "/d", "/c", "echo", "oops", "1>&2"]);
 
         Assert.Contains("oops", result.StandardError, StringComparison.Ordinal);
     }
@@ -94,9 +94,18 @@ public sealed class ProcessRunnerTests
         var file = Path.Combine(directory.Path, "payload.txt");
         File.WriteAllText(file, new string('x', 5000));
 
-        var result = await RunAsync(["cmd.exe", "/d", "/c", "type", file]);
+        var result = await RunAsync([SystemBinary("cmd.exe"), "/d", "/c", "type", file]);
 
         Assert.Equal(ProcessRunner.MaxCapturedCharacters, result.StandardOutput.Length);
+    }
+
+    [Fact]
+    public async Task StartsTheChildInTheSystemDirectory()
+    {
+        var result = await RunAsync([SystemBinary("cmd.exe"), "/d", "/c", "cd"]);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(Environment.SystemDirectory, result.StandardOutput.Trim(), ignoreCase: true);
     }
 
     [Theory]
@@ -110,13 +119,25 @@ public sealed class ProcessRunnerTests
             await runner.RunAsync(fileName, [], ShortTimeout));
     }
 
+    [Theory]
+    [InlineData("cmd.exe")]
+    [InlineData(@".\cmd.exe")]
+    [InlineData("C:cmd.exe")]
+    public async Task RejectsANonFullyQualifiedFileName(string fileName)
+    {
+        var runner = new ProcessRunner();
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(async () =>
+            await runner.RunAsync(fileName, ["/d", "/c", "exit", "0"], ShortTimeout));
+    }
+
     /// <summary>
     /// Absolute path of a system binary. The child inherits this process's PATH,
     /// which is not guaranteed to contain System32 in a hosted or sandboxed test
     /// run, so an external program is started by path rather than by name.
     /// </summary>
     private static string SystemBinary(string fileName) =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), fileName);
+        Path.Combine(Environment.SystemDirectory, fileName);
 
     private static Task<ProcessResult> RunAsync(string[] command, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {

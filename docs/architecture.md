@@ -129,6 +129,11 @@ so.
    incomplete, leaves the tool in `Faulted` and keeps the journal for the next
    start.
 
+Both tools are started by absolute path under the system directory (normally
+`%SystemRoot%\System32`), and `ProcessRunner` launches every child with that
+directory as its working directory and rejects a relative or bare executable
+name, so the working directory and search path cannot redirect an elevated tool.
+
 Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` and `pnputil`
 output is never parsed; only exit codes and the observed adapter state are used.

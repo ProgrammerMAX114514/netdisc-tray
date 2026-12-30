@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using NetDisc.Core.Adapters;
@@ -16,6 +18,9 @@ namespace NetDisc.Core.Tests;
 /// </summary>
 public sealed class NetshAdapterSwitcherTests
 {
+    private static readonly string NetshPath = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+    private static readonly string PnpUtilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+
     [Fact]
     public async Task SendsTheAdapterNameAsOneArgumentWithoutConcatenation()
     {
@@ -29,7 +34,8 @@ public sealed class NetshAdapterSwitcherTests
 
         Assert.True(result.Succeeded);
         var call = Assert.Single(runner.Calls);
-        Assert.Equal("netsh.exe", call.FileName);
+        Assert.True(Path.IsPathFullyQualified(call.FileName));
+        Assert.Equal(NetshPath, call.FileName);
         Assert.Equal(
             ["interface", "set", "interface", "name=Local Area Connection", "admin=disabled"],
             call.Arguments);
@@ -154,7 +160,7 @@ public sealed class NetshAdapterSwitcherTests
         {
             Behaviour = (fileName, _) =>
             {
-                if (fileName == "netsh.exe")
+                if (fileName == NetshPath)
                 {
                     return new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false);
                 }
@@ -171,8 +177,8 @@ public sealed class NetshAdapterSwitcherTests
         Assert.Equal(SwitchOutcome.Succeeded, result.Outcome);
         Assert.True(adapter.Enabled);
         Assert.Equal(2, runner.Calls.Count);
-        Assert.Equal("netsh.exe", runner.Calls[0].FileName);
-        Assert.Equal("pnputil.exe", runner.Calls[1].FileName);
+        Assert.Equal(NetshPath, runner.Calls[0].FileName);
+        Assert.Equal(PnpUtilPath, runner.Calls[1].FileName);
         Assert.Equal(["/enable-device", adapter.PnpDeviceId], runner.Calls[1].Arguments);
         Assert.True(log.Contains("adapter.enable_fallback"));
         Assert.True(log.Contains("adapter.switched"));
@@ -185,7 +191,7 @@ public sealed class NetshAdapterSwitcherTests
         var adapter = catalog.Add("Ethernet", enabled: false);
         var runner = new FakeProcessRunner(catalog)
         {
-            Behaviour = (fileName, _) => fileName == "netsh.exe"
+            Behaviour = (fileName, _) => fileName == NetshPath
                 ? new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false)
                 : new ProcessResult(2, "Access is denied.", string.Empty, TimedOut: false),
         };
@@ -235,7 +241,7 @@ public sealed class NetshAdapterSwitcherTests
 
         Assert.Equal(SwitchOutcome.CommandFailed, result.Outcome);
         Assert.Single(runner.Calls);
-        Assert.Equal("netsh.exe", runner.Calls[0].FileName);
+        Assert.Equal(NetshPath, runner.Calls[0].FileName);
     }
 
     [Fact]
@@ -248,7 +254,7 @@ public sealed class NetshAdapterSwitcherTests
         {
             Behaviour = (fileName, _) =>
             {
-                if (fileName == "netsh.exe")
+                if (fileName == NetshPath)
                 {
                     return new ProcessResult(1, "The network connection does not exist.", string.Empty, TimedOut: false);
                 }
@@ -263,7 +269,7 @@ public sealed class NetshAdapterSwitcherTests
 
         Assert.Equal(SwitchOutcome.Succeeded, result.Outcome);
         Assert.Equal(2, runner.Calls.Count);
-        Assert.Equal("pnputil.exe", runner.Calls[1].FileName);
+        Assert.Equal(PnpUtilPath, runner.Calls[1].FileName);
         Assert.Equal(["/enable-device", adapter.PnpDeviceId], runner.Calls[1].Arguments);
     }
 
@@ -404,7 +410,7 @@ public sealed class NetshAdapterSwitcherTests
             AppliesStateChange = false,
             Behaviour = (fileName, _) =>
             {
-                if (fileName == "netsh.exe")
+                if (fileName == NetshPath)
                 {
                     return new ProcessResult(0, string.Empty, string.Empty, TimedOut: false);
                 }
