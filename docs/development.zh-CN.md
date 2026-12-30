@@ -106,10 +106,13 @@ dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 | --- | --- |
 | `--list-adapters` | 同上清单；与其它开关同时给出时也强制打印 |
 | `--plan` | 一次断网会禁用哪些网卡，下次启动会恢复哪些 |
-| `--status` | 一行：`state=connected\|disconnected\|faulted journal=<状态>` |
+| `--status` | 一行：`state=connected\|disconnected\|faulted journal=<状态> observation=complete\|incomplete` |
 
 `--plan` 与 `--status` 直接读 `state.json`，不走 `StateJournal.Read`——后者会把不可用
-的文件改名移走，而诊断不应改变任何东西。
+的文件改名移走，而诊断不应改变任何东西。两行末尾都带
+`observation=complete|incomplete`；网卡清单打印同样的值，状态读不到的网卡显示
+`enabled=unknown`。不完整观测表示 WMI 设备视图不可用或不完整，切换会对这些网卡
+失败关闭而不是贸然操作。
 
 `--require-physical` 在没有 `High` 置信度物理网卡时以退出码 3 结束。不要在托管 CI
 运行器上使用该参数：那类机器是虚拟机、网卡挂在 `VMBUS` 总线上，按设计会被分类器

@@ -85,7 +85,7 @@ internal static class Program
                 ("remote_session", sessionProbe.IsRemoteSession),
                 ("allow_remote", allowRemote));
 
-            var catalog = new WindowsAdapterCatalog();
+            var catalog = new WindowsAdapterCatalog(log);
             var journal = new StateJournal(AppPaths.StateFile, log);
             var processRunner = new ProcessRunner();
             var switcher = new NetshAdapterSwitcher(processRunner, catalog, log);

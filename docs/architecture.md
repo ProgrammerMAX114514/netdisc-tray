@@ -10,7 +10,7 @@ NetDisc.App (WinForms, requireAdministrator)
         v
 NetDisc.Core (no WinForms)
     Adapters    AdapterFacts, AdapterClassification, AdapterClassifier,
-                AdapterSnapshot, WindowsAdapterCatalog
+                AdapterSnapshot, AdapterEnumeration, WindowsAdapterCatalog
     Processes   ProcessRunner
     State       StateDocument, StateJournal
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
@@ -58,21 +58,35 @@ the read-only diagnostics and can be corrected in a follow-up change.
 type and the hardware address, WMI `Win32_NetworkAdapter` for the PnP device id,
 the `PhysicalAdapter` flag and `NetEnabled`.
 
-The enabled flag is `NetEnabled`, never the presence of a network interface.
-Windows keeps returning an interface for a device it has just disabled, with the
-media state down, so presence would report a disabled adapter as enabled - and a
-switch that reads its own result back would never observe the change it just
-made. A device with no WMI row falls back to enabled, which is the behaviour of a
-machine where WMI is unavailable.
+Enablement is three-valued: `Enabled` or `Disabled` from `NetEnabled` on a row
+of a complete WMI query, and `Unknown` otherwise. Presence of a network
+interface is never evidence of enablement, and a missing WMI row is not evidence
+either: Windows keeps returning an interface for a device it has just disabled,
+with the media state down, and a WMI read that failed or omitted the row cannot
+tell either way. A device that drops out of the network stack entirely is still
+listed from its WMI row, with its state taken from `NetEnabled`; that row is how
+recovery finds an adapter the tool disabled itself.
 
-A device that drops out of the network stack entirely is still listed, from its
-WMI row, with `IsEnabled` from `NetEnabled`. That row is how recovery finds an
-adapter the tool disabled itself.
+Each enumeration carries completeness: `Complete` when both views were read,
+`InterfacesOnly` when the WMI device view failed, `DevicesOnly` when the network
+stack failed, and `Failed` when neither could be read. A failed WMI query logs
+`catalog.wmi_failed` in the tray (the selftest has no log and reports
+`observation=incomplete` with `observation_error`) and discards any partial
+device rows, so every interface becomes `Unknown` instead of keeping a half-read
+answer. When both views fail, `Error` carries both exception type names. Every
+caller treats an
+incomplete observation or an unknown target state as unusable: no switch is
+reported successful, the journal is not cleared, the tray shows that the adapter
+query failed, and `--force-enable-all` exits non-zero while keeping the journal.
+An adapter is treated as restored or gone only when a complete observation says
+so.
 
 ## Switching
 
 1. Enumerate adapters and keep the classified physical ones that are currently
-   enabled, in enumeration order.
+   enabled, in enumeration order. The observation must be complete and every
+   included adapter must have a known state; otherwise the request fails without
+   touching an adapter.
 2. Write the state journal and flush it to disk before touching any adapter. A
    journal that cannot be written stops the operation while the machine is still
    online.
@@ -89,22 +103,31 @@ adapter the tool disabled itself.
    interface id, then run `netsh interface set interface name=<name>
    admin=disabled|enabled` with an argument list rather than a command string.
    The command has a 20 second timeout; the resulting state is then re-read for up
-   to 10 seconds instead of trusting the exit code alone. An enable that `netsh`
+   to 10 seconds instead of trusting the exit code alone. A target whose observed
+   state is `Unknown` is not switched: the result is `StateNotObserved` with
+   `state_unknown`, and an incomplete observation returns `StateNotObserved` with
+   `observation_incomplete` before any command runs. An enable that `netsh`
    rejects, or that its re-read never observes, retries once with
    `pnputil /enable-device <pnp device id>` against the device node, because a
    disabled device can drop out of the network stack and make `netsh` answer that
-   the connection does not exist; the fallback result is verified the same way.
+   the connection does not exist; the PnP id comes from the fresh snapshot, not
+   from the target record, and the fallback result is verified the same way.
    Only an enable has the fallback: a disable that fails leaves the adapter as it
-   was, and the journal record stays accurate.
+   was, and the journal record stays accurate. When the re-read window expires,
+   the result is `StateNotObserved` with `observation_incomplete` if the last
+   observation was incomplete or `state_unknown` if the target state was
+   unknown; a complete observation showing the target in a known but unchanged
+   state carries no detail.
 4. A connection name that is empty, contains a control character or contains a
    quote is refused before any process starts.
 5. If a step fails, the adapters already changed are enabled again without the
    caller's cancellation token. The enable result is not trusted on its own:
-   every target is read back, and the journal is kept unless all of them are
-   confirmed enabled. A target that is no longer present counts as restored,
-   because the next start could never enable it.
-   A rollback that also fails leaves the tool in `Faulted` and keeps the journal
-   for the next start.
+   every target is read back by a complete observation, and the journal is kept
+   unless all of them are confirmed enabled. A target that is no longer present
+   in a complete observation counts as restored, because the next start could
+   never enable it. A rollback that also fails, or whose verification is
+   incomplete, leaves the tool in `Faulted` and keeps the journal for the next
+   start.
 
 Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` and `pnputil`
@@ -116,7 +139,10 @@ reported.
 
 Reconnect reads the journal and enables the adapters recorded with
 `was_enabled = true`. It does not re-classify the machine and does not enable an
-adapter the journal does not mention.
+adapter the journal does not mention. It clears the journal only after a complete
+observation verifies every recorded adapter is enabled or gone; an incomplete
+observation or an unknown state leaves the tool in `Faulted` and keeps the
+journal.
 
 A missing journal is reported as `JournalMissing` and nothing is touched. Once
 the journal is gone, a disable this tool performed and a disable the user
@@ -124,12 +150,14 @@ performed are indistinguishable, and enabling both would undo a deliberate
 action. The dialog says so and points at Windows settings.
 
 `NetDiscTray.exe --force-enable-all` is the explicit way out. It enables every
-disabled adapter the classifier includes - including one the user disabled
-outside this tool - and clears the journal once every target, including any
-adapter the journal records that the classifier no longer includes, is verified
-enabled. It exits with code 0 on success, 1 otherwise. It never runs implicitly,
-and it needs the tray to be exited first: while another instance holds the
-single-instance mutex it changes nothing and says so.
+adapter the classifier includes whose complete observation state is `Disabled` -
+including one the user disabled outside this tool - and clears the journal once
+every target, including any adapter the journal records that the classifier no
+longer includes, is verified enabled. An incomplete observation or an unknown
+included state fails closed, keeps the journal and exits non-zero. It exits with
+code 0 only on success. It never runs implicitly, and it needs the tray to be
+exited first: while another instance holds the single-instance mutex it changes
+nothing and says so.
 
 ## Tray menu
 
@@ -150,10 +178,12 @@ shown before the busy flag is cleared, so a second double click cannot start a
 switch from behind the dialog.
 
 The icon and the state come from the coordinator; the adapter count comes from a
-separate enumeration. When that enumeration fails the status line drops the count
-but keeps the state, so the menu never claims a connectivity the journal
-disagrees with. A failed switch opens a dialog that describes the resulting
-state, not the internal outcome name.
+separate enumeration. When that enumeration fails or is incomplete the tray does
+not show the green connected state: a `Connected`/default state is painted as
+the grey exclamation icon with `Status: adapter query failed` and the matching
+tooltip, while `Disconnected`, `Faulted` and busy states keep their own icon and
+status. A failed switch opens a dialog that describes the resulting state, not
+the internal outcome name.
 
 The menu item is disabled until the first enumeration finishes, and again while a
 switch runs: a request sent before the adapter list is known would race the query
@@ -179,11 +209,13 @@ run during a switch and coalesces a burst of address events into one enumeration
 
 The refresh calls `ToggleCoordinator.Observe`, which is a reconcile and not a
 switch: it compares the journal against the observation and never writes an
-adapter. When every recorded adapter is enabled again or no longer present, the
-journal describes nothing, so it is dropped and the state returns to `Connected`.
-When at least one is still disabled the state is `Disconnected`. `Faulted` is left
-alone: an earlier operation did not finish cleanly, and a poll cannot tell whether
-the machine is fine, so only an explicit request or the next start may clear it.
+adapter. When a complete observation shows every recorded adapter is enabled
+again or no longer present, the journal describes nothing, so it is dropped and
+the state returns to `Connected`. When at least one is still disabled the state
+is `Disconnected`. An incomplete observation or an unknown recorded state leaves
+the journal and the state alone. `Faulted` is left alone: an earlier operation
+did not finish cleanly, and a poll cannot tell whether the machine is fine, so
+only an explicit request or the next start may clear it.
 
 ## State journal
 

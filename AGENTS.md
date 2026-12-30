@@ -18,8 +18,11 @@ fallback for enables, rollback and startup reconciliation. The menu command and
 startup reconciliation call the same coordinator. A double click on the icon
 sends the same request. A refresh on address events and a thirty second poll
 reconcile the state against the device state through `Observe`, which never
-writes an adapter. `--force-enable-all` enables every disabled physical adapter
-and clears the journal once all are verified; the Exit command is disabled while
+writes an adapter. Enablement is three-valued: an incomplete WMI observation or
+an unknown state never counts as enabled or restored, keeps the journal, and
+makes switching and observation fail closed. `--force-enable-all` enables every
+disabled physical adapter and clears the journal once all are verified; the Exit
+command is disabled while
 a switch runs. A disconnect is refused inside a Remote Desktop session, with
 `--allow-remote` as the explicit override; reconnect, startup recovery and the
 forced enable are never refused. `Start with Windows` in the menu registers or
@@ -44,7 +47,9 @@ makes a test pass.
    VPN or container networking; missing a physical one is visible in the read-only
    diagnostics. Do not add an "include virtual adapters" switch, a confidence
    override or a user-supplied filter to work around a classification gap. Fix
-   the marker list and add a test instead.
+   the marker list and add a test instead. The same rule applies to device state:
+   when the WMI device view is unavailable or omits the adapter its enablement is
+   unknown, never enabled.
 2. **The agent never runs a switch.** The development machine is not a test
    target: a successful disconnect ends the session that would report the result.
    Real switching is verified by the owner on hardware, following

@@ -2,6 +2,7 @@
 
 using System.Net.NetworkInformation;
 using NetDisc.Core.Adapters;
+using DeviceReadResult = NetDisc.Core.Adapters.WindowsAdapterCatalog.DeviceReadResult;
 using DeviceRow = NetDisc.Core.Adapters.WindowsAdapterCatalog.DeviceRow;
 using InterfaceRow = NetDisc.Core.Adapters.WindowsAdapterCatalog.InterfaceRow;
 
@@ -30,7 +31,7 @@ public sealed class WindowsAdapterCatalogTests
 
         var snapshot = Assert.Single(WindowsAdapterCatalog.Merge(interfaces, devices));
 
-        Assert.False(snapshot.IsEnabled);
+        Assert.Equal(AdapterEnabledState.Disabled, snapshot.EnabledState);
         Assert.Equal(PnpDeviceId, snapshot.Facts.PnpDeviceId);
         Assert.True(snapshot.Classification.Include);
     }
@@ -46,14 +47,14 @@ public sealed class WindowsAdapterCatalogTests
 
         var snapshot = Assert.Single(WindowsAdapterCatalog.Merge(interfaces, devices));
 
-        Assert.True(snapshot.IsEnabled);
+        Assert.Equal(AdapterEnabledState.Enabled, snapshot.EnabledState);
     }
 
     [Fact]
-    public void InterfaceWithoutDeviceRowFallsBackToEnabled()
+    public void InterfaceWithoutDeviceRowHasUnknownEnabledState()
     {
-        // WMI unavailable is not the same as an adapter being disabled: the
-        // weaker evidence chain applies and classification decides inclusion.
+        // No WMI row is not evidence that the adapter is enabled: the state is
+        // unknown and can support display only, never a successful switch.
         var interfaces = new[] { Row() };
 
         var snapshot = Assert.Single(
@@ -61,14 +62,28 @@ public sealed class WindowsAdapterCatalogTests
                 interfaces,
                 new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)));
 
-        Assert.True(snapshot.IsEnabled);
+        Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
+    }
+
+    [Fact]
+    public void DeviceWithNullNetEnabledHasUnknownState()
+    {
+        var interfaces = new[] { Row() };
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: null),
+        };
+
+        var snapshot = Assert.Single(WindowsAdapterCatalog.Merge(interfaces, devices));
+
+        Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
     }
 
     [Fact]
     public void DisabledDeviceMissingFromTheNetworkStackIsStillListed()
     {
         // A device that dropped out of the network stack is the one recovery has
-        // to find, so the snapshot must keep it, with IsEnabled false.
+        // to find, so the snapshot must keep it, with Disabled state.
         var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
         {
             [DeviceKey] = Device(netEnabled: false),
@@ -76,10 +91,10 @@ public sealed class WindowsAdapterCatalogTests
 
         var snapshot = Assert.Single(
             WindowsAdapterCatalog.Merge(
-                Array.Empty<WindowsAdapterCatalog.InterfaceRow>(),
+                Array.Empty<InterfaceRow>(),
                 devices));
 
-        Assert.False(snapshot.IsEnabled);
+        Assert.Equal(AdapterEnabledState.Disabled, snapshot.EnabledState);
         Assert.Equal(InterfaceId, snapshot.Facts.InterfaceId);
         Assert.Equal(PnpDeviceId, snapshot.Facts.PnpDeviceId);
         Assert.True(snapshot.Classification.Include);
@@ -95,15 +110,117 @@ public sealed class WindowsAdapterCatalogTests
 
         var snapshot = Assert.Single(
             WindowsAdapterCatalog.Merge(
-                Array.Empty<WindowsAdapterCatalog.InterfaceRow>(),
+                Array.Empty<InterfaceRow>(),
                 devices));
 
-        Assert.True(snapshot.IsEnabled);
+        Assert.Equal(AdapterEnabledState.Enabled, snapshot.EnabledState);
     }
 
-    private static WindowsAdapterCatalog.InterfaceRow Row() =>
+    [Fact]
+    public void EnumerateIsCompleteWhenBothViewsSucceed()
+    {
+        var log = new RecordingLog();
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: true),
+        };
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => [Row()],
+            () => new DeviceReadResult(devices, Error: null),
+            log);
+
+        Assert.True(enumeration.IsComplete);
+        Assert.Null(enumeration.Error);
+        var snapshot = Assert.Single(enumeration.Snapshots);
+        Assert.Equal(AdapterEnabledState.Enabled, snapshot.EnabledState);
+        Assert.Empty(log.Events);
+    }
+
+    [Fact]
+    public void EnumerateIsInterfacesOnlyWhenWmiFails()
+    {
+        var log = new RecordingLog();
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => [Row()],
+            () => new DeviceReadResult(
+                new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase),
+                new InvalidOperationException("wmi unavailable")),
+            log);
+
+        Assert.Equal(AdapterEnumerationCompleteness.InterfacesOnly, enumeration.Completeness);
+        Assert.False(enumeration.IsComplete);
+        Assert.Equal(nameof(InvalidOperationException), enumeration.Error);
+        var snapshot = Assert.Single(enumeration.Snapshots);
+        Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
+        Assert.True(log.Contains("catalog.wmi_failed"));
+    }
+
+    [Fact]
+    public void EnumerateIsDevicesOnlyWhenTheNetworkStackFails()
+    {
+        var log = new RecordingLog();
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: true),
+        };
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => throw new InvalidOperationException("interfaces unavailable"),
+            () => new DeviceReadResult(devices, Error: null),
+            log);
+
+        Assert.Equal(AdapterEnumerationCompleteness.DevicesOnly, enumeration.Completeness);
+        Assert.Equal(nameof(InvalidOperationException), enumeration.Error);
+        var snapshot = Assert.Single(enumeration.Snapshots);
+        Assert.Equal(AdapterEnabledState.Enabled, snapshot.EnabledState);
+        Assert.True(log.Contains("catalog.interfaces_failed"));
+    }
+
+    [Fact]
+    public void EnumerateIsFailedWhenBothViewsFail()
+    {
+        var log = new RecordingLog();
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => throw new InvalidOperationException("interfaces unavailable"),
+            () => new DeviceReadResult(
+                new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase),
+                new System.Management.ManagementException("wmi unavailable")),
+            log);
+
+        Assert.Equal(AdapterEnumerationCompleteness.Failed, enumeration.Completeness);
+        Assert.Empty(enumeration.Snapshots);
+        Assert.Equal(
+            nameof(InvalidOperationException) + "; " + nameof(System.Management.ManagementException),
+            enumeration.Error);
+        Assert.True(log.Contains("catalog.interfaces_failed"));
+        Assert.True(log.Contains("catalog.wmi_failed"));
+    }
+
+    [Fact]
+    public void EnumerateDiscardsAPartialDeviceRead()
+    {
+        var log = new RecordingLog();
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: true),
+        };
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => [Row()],
+            () => new DeviceReadResult(devices, new InvalidOperationException("enumeration failed midway")),
+            log);
+
+        Assert.Equal(AdapterEnumerationCompleteness.InterfacesOnly, enumeration.Completeness);
+        var snapshot = Assert.Single(enumeration.Snapshots);
+        Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
+    }
+
+    private static InterfaceRow Row() =>
         new(InterfaceId, "Ethernet", "Realtek PCIe 2.5GbE Family Controller", NetworkInterfaceType.Ethernet, HasMacAddress: true);
 
-    private static WindowsAdapterCatalog.DeviceRow Device(bool? netEnabled) =>
+    private static DeviceRow Device(bool? netEnabled) =>
         new("Ethernet", "Realtek PCIe 2.5GbE Family Controller", PnpDeviceId, PhysicalAdapter: true, netEnabled);
 }

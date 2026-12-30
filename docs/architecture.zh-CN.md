@@ -10,7 +10,7 @@ NetDisc.App（WinForms，requireAdministrator）
         v
 NetDisc.Core（不引用 WinForms）
     Adapters    AdapterFacts、AdapterClassification、AdapterClassifier、
-                AdapterSnapshot、WindowsAdapterCatalog
+                AdapterSnapshot、AdapterEnumeration、WindowsAdapterCatalog
     Processes   ProcessRunner
     State       StateDocument、StateJournal
     Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
@@ -54,17 +54,23 @@ NetDisc.Core（不引用 WinForms）
 `WindowsAdapterCatalog` 合并两份视图：`NetworkInterface` 提供接口类型与硬件地址，
 WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `NetEnabled`。
 
-启用标记取自 `NetEnabled`，绝不取自"网络栈里有没有这个接口"。设备刚被禁用时，
-Windows 仍会返回它的接口对象、媒体状态为断开；若以是否存在作为启用证据，就会把
-已禁用的网卡报成启用，而靠回读状态确认结果的切换永远观察不到自己刚做的改动。
-WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级行为一致。
+启用状态是三态的：只有完整 WMI 查询返回的 `NetEnabled` 才是 `Enabled` 或
+`Disabled`，其余一律为 `Unknown`。网络接口存在从来不是启用证据，缺少 WMI 记录也
+不是：设备刚被禁用时 Windows 仍会返回它的接口对象、媒体状态为断开，而失败或遗漏
+该行的 WMI 读取无法给出任何方向。完全从网络栈消失的设备仍会依据 WMI 记录列出，
+状态取自 `NetEnabled`。正是这一行记录，让恢复路径能找到被本工具自己禁用的网卡。
 
-完全从网络栈消失的设备仍会依据 WMI 记录列出，`IsEnabled` 取自 `NetEnabled`。正是
-这一行记录，让恢复路径能找到被本工具自己禁用的网卡。
+每次枚举都带完整性：两份视图都读到为 `Complete`，WMI 设备视图失败为
+`InterfacesOnly`，网络栈失败为 `DevicesOnly`，两者都失败为 `Failed`。WMI 查询失败
+记录 `catalog.wmi_failed` 并丢弃任何部分设备行，因此每块接口都是 `Unknown`，不会
+保留半份结果。所有调用方都把不完整观测或未知目标状态视为不可用：不报告任何切换
+成功、不清除状态日志，托盘显示网卡查询失败，`--force-enable-all` 保留日志并以非零
+退出。只有完整观测才能判定网卡已恢复或已不存在。
 
 ## 切换流程
 
-1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。
+1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。观测必须完整且每块
+   入选网卡状态已知，否则请求在未触碰任何网卡前失败。
 2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线。
    在此之前，断网会先检查会话：远程桌面会话中请求返回 `RemoteSessionBlocked`、记
    `toggle.remote_session_blocked`，状态与所有网卡原样不动——禁用网卡会切断本该用来
@@ -74,15 +80,20 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
    恢复连通性。
 3. 逐卡处理：先按 PnP 设备 ID 重新解析（失败则退到接口 ID），再以参数数组执行
    `netsh interface set interface name=<名称> admin=disabled|enabled`。命令超时 20 秒，
-   随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。启用被 `netsh` 拒绝、或
-   观察窗内状态未变时，改用 `pnputil /enable-device <PnP 设备 ID>` 针对设备节点
-   重试一次，并以同样方式复核：设备被禁用后可能从网络栈里消失，`netsh` 会回答连接
-   不存在。只有启用方向有该回退；禁用失败时网卡保持原状，日志记录依然准确。
+   随后以最长 10 秒的观察窗口复核实际状态，不只信退出码。目标状态为 `Unknown` 时
+   不执行命令：结果为 `StateNotObserved`、`detail=state_unknown`；观测不完整时在
+   任何命令之前返回 `StateNotObserved`、`detail=observation_incomplete`。启用被
+   `netsh` 拒绝、或观察窗内状态未变时，改用 `pnputil /enable-device <PnP 设备 ID>`
+   针对设备节点重试一次，并以同样方式复核：设备被禁用后可能从网络栈里消失，
+   `netsh` 会回答连接不存在。PnP ID 取自最新快照而非目标记录。只有启用方向有该
+   回退；禁用失败时网卡保持原状，日志记录依然准确。观察窗超时后，若最后一次观测不
+   完整则结果为 `StateNotObserved`、`detail=observation_incomplete`，若目标状态未知
+   则为 `detail=state_unknown`；完整观测显示目标状态已知但未变化时 `detail` 为空。
 4. 连接名为空、含控制字符或含引号的，在任何进程启动之前直接拒绝。
 5. 任一步失败则回滚已改动的网卡，且回滚不受调用方取消影响；回滚命令的成功不被
-   单独采信——所有目标都会被回读，只有确认全部处于启用状态才清除状态日志。已经
-   不在机器上的目标视为已恢复，因为下次启动也无法启用它。回滚也失败则进入
-   `Faulted`，保留日志待下次启动处理。
+   单独采信——所有目标都由完整观测回读，只有确认全部处于启用状态才清除状态日志。
+   完整观测中已不在机器上的目标视为已恢复，因为下次启动也无法启用它。回滚也失败
+   或复核不完整则进入 `Faulted`，保留日志待下次启动处理。
 
 结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、
 `StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 与 pnputil 的本地化
@@ -91,16 +102,18 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 ## 恢复
 
 恢复读取状态日志，启用其中 `was_enabled = true` 的网卡。它不会重新分类，也不会启用
-日志里没有提到的网卡。
+日志里没有提到的网卡。只有完整观测确认全部记录目标均已启用或已不存在后才清除日志；
+观测不完整或目标状态未知时保持 `Faulted` 并保留日志。
 
 状态日志不存在时返回 `JournalMissing`，什么都不动。日志一旦丢失，本工具做的禁用与
 用户自己做的禁用就无法区分，把两者一起启用会撤销用户的刻意操作。对话框会说明这一点
 并指向 Windows 设置。
 
-`NetDiscTray.exe --force-enable-all` 是显式出口。它启用分类器纳入的全部已禁用网卡——
-包括用户在工具之外自己禁用的——并在全部目标复核启用后清除状态日志；校验范围还包括
-日志里记录、但分类器已不再纳入的网卡。成功退出码 0，否则 1。它从不隐式触发，且要求
-托盘已退出：另一个实例持有单实例互斥体时它什么都不改并说明原因。
+`NetDiscTray.exe --force-enable-all` 是显式出口。它启用分类器纳入且完整观测状态为
+`Disabled` 的全部网卡——包括用户在工具之外自己禁用的——并在全部目标复核启用后清除
+状态日志；校验范围还包括日志里记录、但分类器已不再纳入的网卡。观测不完整或入选网卡
+状态未知时失败关闭、保留日志并以非零退出；只有成功才以 0 退出。它从不隐式触发，且
+要求托盘已退出：另一个实例持有单实例互斥体时它什么都不改并说明原因。
 
 ## 托盘菜单
 
@@ -114,9 +127,10 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 | `Reconnecting` | 琥珀色圆底、三个点 | 禁用 | `Status: reconnecting` |
 | `Faulted` | 灰色圆底、感叹号 | `Reconnect` | `Status: faulted, see the log` |
 
-图标与状态取自协调器，网卡数量来自另一次枚举。枚举失败时状态行去掉数量但保留状态，
-因此菜单不会宣称一个状态日志并不承认的连接状态。切换失败会弹对话框，描述的是机器
-当前处于什么状态，而不是内部的 outcome 名称。
+图标与状态取自协调器，网卡数量来自另一次枚举。枚举失败或不完整时托盘不显示绿色
+已连接状态：`Connected`/默认状态画成灰色感叹号图标，状态行为 `Status: adapter query
+failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍保留各自的图标与
+状态。切换失败会弹对话框，描述的是机器当前处于什么状态，而不是内部的 outcome 名称。
 
 菜单项与托盘图标上的双击走同一个处理器，两个入口不会请求不同的操作，也不会对正在
 发生的事给出不同说法。切换进行中到达的请求直接丢弃；失败对话框在忙碌标志清除之前
@@ -139,9 +153,10 @@ WMI 里查不到记录的设备回退为启用，与 WMI 不可用时的降级�
 `RequestRefresh`，它在切换期间拒绝执行，并把一串地址事件合并成一次枚举。
 
 刷新调用 `ToggleCoordinator.Observe`，这是对账而不是切换：它拿状态日志与观测结果对比，
-从不写网卡。日志记录的网卡全都重新启用、或均已不存在时，记录已不描述任何东西，于是被
-丢弃、状态回到 `Connected`；至少一块仍禁用则保持 `Disconnected`。`Faulted` 不动：上一次
-操作没干净结束，轮询无法判断机器是否真的好，只有显式请求或下次启动才能改它。
+从不写网卡。完整观测显示日志记录的网卡全都重新启用、或均已不存在时，记录已不描述任何
+东西，于是被丢弃、状态回到 `Connected`；至少一块仍禁用则保持 `Disconnected`。观测不
+完整或记录目标状态未知时，日志与状态都保持不动。`Faulted` 不动：上一次操作没干净
+结束，轮询无法判断机器是否真的好，只有显式请求或下次启动才能改它。
 
 ## 状态日志
 

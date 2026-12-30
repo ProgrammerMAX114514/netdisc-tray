@@ -21,7 +21,7 @@ public sealed record SelfTestAdapter(
     [property: JsonPropertyName("interface_type")] string InterfaceType,
     [property: JsonPropertyName("pnp_device_id")] string? PnpDeviceId,
     [property: JsonPropertyName("physical_adapter")] bool? PhysicalAdapter,
-    [property: JsonPropertyName("is_enabled")] bool IsEnabled,
+    [property: JsonPropertyName("is_enabled")] bool? IsEnabled,
     [property: JsonPropertyName("include")] bool Include,
     [property: JsonPropertyName("reason")] string Reason,
     [property: JsonPropertyName("confidence")] string Confidence);
@@ -29,6 +29,8 @@ public sealed record SelfTestAdapter(
 /// <summary>Result document produced by the selftest.</summary>
 public sealed record SelfTestReport(
     [property: JsonPropertyName("generated_utc")] string GeneratedUtc,
+    [property: JsonPropertyName("observation")] string Observation,
+    [property: JsonPropertyName("observation_error")] string? ObservationError,
     [property: JsonPropertyName("adapter_count")] int AdapterCount,
     [property: JsonPropertyName("included_count")] int IncludedCount,
     [property: JsonPropertyName("adapters")] IReadOnlyList<SelfTestAdapter> Adapters);
@@ -56,6 +58,12 @@ public enum SelfTestExitCode
 /// </summary>
 public static class SelfTestRunner
 {
+    /// <summary>Value of <see cref="SelfTestReport.Observation"/> for a complete read.</summary>
+    public const string ObservationComplete = "complete";
+
+    /// <summary>Value of <see cref="SelfTestReport.Observation"/> for an incomplete read.</summary>
+    public const string ObservationIncomplete = "incomplete";
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         WriteIndented = true,
@@ -65,15 +73,16 @@ public static class SelfTestRunner
     public static async Task<SelfTestReport> RunAsync(IAdapterCatalog catalog, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(catalog);
-        var snapshots = await catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
-        return Build(snapshots);
+        var enumeration = await catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+        return Build(enumeration);
     }
 
-    /// <summary>Builds a report from an existing snapshot list.</summary>
-    public static SelfTestReport Build(IReadOnlyList<AdapterSnapshot> snapshots)
+    /// <summary>Builds a report from an enumeration and its completeness.</summary>
+    public static SelfTestReport Build(AdapterEnumeration enumeration)
     {
-        ArgumentNullException.ThrowIfNull(snapshots);
+        ArgumentNullException.ThrowIfNull(enumeration);
 
+        var snapshots = enumeration.Snapshots;
         var adapters = new List<SelfTestAdapter>(snapshots.Count);
         var included = 0;
 
@@ -91,7 +100,7 @@ public static class SelfTestRunner
                 snapshot.Facts.InterfaceType.ToString(),
                 snapshot.Facts.PnpDeviceId,
                 snapshot.Facts.PhysicalAdapter,
-                snapshot.IsEnabled,
+                ToNullableEnabled(snapshot.EnabledState),
                 snapshot.Classification.Include,
                 snapshot.Classification.Reason.ToString(),
                 snapshot.Classification.Confidence.ToString()));
@@ -99,6 +108,8 @@ public static class SelfTestRunner
 
         return new SelfTestReport(
             DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+            enumeration.IsComplete ? ObservationComplete : ObservationIncomplete,
+            enumeration.Error,
             adapters.Count,
             included,
             adapters);
@@ -113,7 +124,7 @@ public static class SelfTestRunner
         output.WriteLine(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"adapters={report.AdapterCount} included={report.IncludedCount}"));
+                $"adapters={report.AdapterCount} included={report.IncludedCount} observation={report.Observation}"));
 
         foreach (var adapter in report.Adapters)
         {
@@ -121,7 +132,7 @@ public static class SelfTestRunner
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"  {(adapter.Include ? "keep" : "skip")} name=\"{adapter.ConnectionName}\" " +
-                    $"type={adapter.InterfaceType} enabled={adapter.IsEnabled} " +
+                    $"type={adapter.InterfaceType} enabled={FormatEnabled(adapter.IsEnabled)} " +
                     $"reason={adapter.Reason} confidence={adapter.Confidence}"));
         }
 
@@ -138,4 +149,18 @@ public static class SelfTestRunner
 
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(report, SerializerOptions), new UTF8Encoding(false));
     }
+
+    private static bool? ToNullableEnabled(AdapterEnabledState state) => state switch
+    {
+        AdapterEnabledState.Enabled => true,
+        AdapterEnabledState.Disabled => false,
+        _ => null,
+    };
+
+    private static string FormatEnabled(bool? enabled) => enabled switch
+    {
+        true => "true",
+        false => "false",
+        _ => "unknown",
+    };
 }

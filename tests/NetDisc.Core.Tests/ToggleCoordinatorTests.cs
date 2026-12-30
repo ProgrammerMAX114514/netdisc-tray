@@ -772,6 +772,412 @@ public sealed class ToggleCoordinatorTests
         Assert.True(adapter.Enabled);
     }
 
+    [Fact]
+    public async Task DisconnectFailsClosedWhenObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog { Completeness = AdapterEnumerationCompleteness.InterfacesOnly };
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.True(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+        Assert.True(log.Contains("toggle.observation_incomplete"));
+    }
+
+    [Fact]
+    public async Task DisconnectFailsClosedWhenAnIncludedAdapterStateIsUnknown()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal("state_unknown", result.Detail);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+        Assert.True(log.Contains("toggle.state_unknown"));
+    }
+
+    [Fact]
+    public async Task DisconnectAllowsNothingToDoWhenEveryIncludedAdapterIsKnownDisabled()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.NothingToDo, result.Outcome);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.Empty(switcher.Calls);
+    }
+
+    [Fact]
+    public async Task ReconnectFailsClosedWhenTheSwitcherReportsAnIncompleteObservation()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (_, _) => new SwitchResult(SwitchOutcome.StateNotObserved, null, "observation_incomplete"),
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.enable_unknown"));
+    }
+
+    [Fact]
+    public async Task ReconnectTreatsAnUnknownStateAfterTheCommandAsAnIncompleteObservation()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (_, _) => new SwitchResult(SwitchOutcome.StateNotObserved, 0, "state_unknown"),
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.enable_unknown"));
+    }
+
+    [Fact]
+    public async Task ReconnectKeepsTheJournalWhenVerificationObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            Behaviour = (_, _) =>
+            {
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                catalog.EnumerationError = "InvalidOperationException";
+                return Success;
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.True(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.reconnect_unverified"));
+    }
+
+    [Fact]
+    public async Task StartupRecoveryKeepsTheJournalWhenObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            Behaviour = (_, _) =>
+            {
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                return Success;
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.RecoverOnStartupAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.True(journal.Exists);
+        Assert.False(log.Contains("toggle.recovered_on_start"));
+    }
+
+    [Fact]
+    public async Task StartupRecoveryKeepsTheJournalWhenTheSwitcherMissesTheTargetInAnIncompleteObservation()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog { Completeness = AdapterEnumerationCompleteness.InterfacesOnly };
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (_, _) => new SwitchResult(SwitchOutcome.AdapterNotFound, null, null),
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.RecoverOnStartupAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.enable_missing"));
+    }
+
+    [Fact]
+    public async Task ObserveKeepsTheJournalWhenObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        await coordinator.DisconnectAsync();
+        var callsAfterDisconnect = switcher.Calls.Count;
+
+        adapter.Enabled = true;
+        catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+        var observation = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(observation);
+
+        Assert.Equal(ToggleState.Disconnected, result.State);
+        Assert.Equal(ToggleState.Disconnected, coordinator.State);
+        Assert.True(journal.Exists);
+        Assert.Equal(callsAfterDisconnect, switcher.Calls.Count);
+        Assert.True(log.Contains("toggle.observation_incomplete"));
+        Assert.False(log.Contains("toggle.observed_restored"));
+    }
+
+    [Fact]
+    public async Task ObserveKeepsTheJournalWhenATargetStateIsUnknown()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        await coordinator.DisconnectAsync();
+        var callsAfterDisconnect = switcher.Calls.Count;
+
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var observation = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(observation);
+
+        Assert.Equal(ToggleState.Disconnected, result.State);
+        Assert.Equal("state_unknown", result.Detail);
+        Assert.True(journal.Exists);
+        Assert.Equal(callsAfterDisconnect, switcher.Calls.Count);
+        Assert.True(log.Contains("toggle.state_unknown"));
+        Assert.False(log.Contains("toggle.observed_restored"));
+    }
+
+    [Fact]
+    public async Task ForceEnableAllFailsClosedWhenObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog { Completeness = AdapterEnumerationCompleteness.InterfacesOnly };
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task ForceEnableAllFailsClosedWhenAnIncludedStateIsUnknown()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("state_unknown", result.Detail);
+        Assert.Empty(switcher.Calls);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.state_unknown"));
+    }
+
+    [Fact]
+    public async Task ForceEnableAllDoesNotReportNothingToDoWhenObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog { Completeness = AdapterEnumerationCompleteness.InterfacesOnly };
+        catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.UnexpectedFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+    }
+
+    [Fact]
+    public async Task RollbackKeepsTheJournalWhenVerificationObservationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var first = catalog.Add("A", enabled: true);
+        catalog.Add("B", enabled: true);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            AppliesOnSuccess = false,
+            Behaviour = (target, enabled) =>
+            {
+                if (target.ConnectionName == "B")
+                {
+                    return Rejected;
+                }
+
+                if (!enabled)
+                {
+                    first.Enabled = false;
+                    return Success;
+                }
+
+                first.Enabled = true;
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                return Success;
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.True(first.Enabled);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task ForceEnableAllKeepsTheJournalWhenRecordedVerificationIsIncomplete()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog)
+        {
+            Behaviour = (_, _) =>
+            {
+                catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+                return Success;
+            },
+        };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.True(journal.Exists);
+    }
+
+    private static void WriteJournal(StateJournal journal, MutableAdapter adapter) =>
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-27T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(adapter.PnpDeviceId, adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
     private sealed class RemoteProbe : ISessionProbe
     {
         public bool IsRemoteSession { get; set; }

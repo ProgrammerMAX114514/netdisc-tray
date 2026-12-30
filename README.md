@@ -67,9 +67,15 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   unless the tray was started with `--allow-remote`; reconnect, recovery and
   `--force-enable-all` are never refused. Only the Windows console/Remote Desktop
   split is detected, so a third-party remote control tool is not caught.
+- **Fails closed when the device state is unreadable.** Enablement is three-valued
+  (enabled, disabled, unknown); only a complete WMI device view reports enabled or
+  disabled. An incomplete observation or an unknown state never counts as enabled
+  or restored, keeps the journal, fails switching/observation, and makes the tray
+  show `Status: adapter query failed` instead of connected.
 - **Follows the machine.** Address events and a 30 s poll re-read the adapter
   state; an adapter enabled outside the tool or unplugged drops the journal and
-  returns the icon to connected. The refresh never changes an adapter.
+  returns the icon to connected, but only once a complete observation confirms
+  it. The refresh never changes an adapter.
 - **Starts with Windows on request.** The menu's `Start with Windows` check box
   registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
   current user (named by SID, not by user name) with the highest privileges

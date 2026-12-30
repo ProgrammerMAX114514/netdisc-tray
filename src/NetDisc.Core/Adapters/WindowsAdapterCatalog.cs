@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.Threading;
+using NetDisc.Core.Logging;
 
 namespace NetDisc.Core.Adapters;
 
@@ -22,14 +23,100 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         "SELECT GUID, NetConnectionID, Name, PNPDeviceID, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter " +
         "WHERE NetConnectionID IS NOT NULL";
 
+    private readonly IAppLog? _log;
+
+    /// <summary>Creates a catalog; <paramref name="log"/> receives view read failures.</summary>
+    public WindowsAdapterCatalog(IAppLog? log = null)
+    {
+        _log = log;
+    }
+
     /// <inheritdoc />
-    public ValueTask<IReadOnlyList<AdapterSnapshot>> EnumerateAsync(CancellationToken cancellationToken = default)
+    public ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(Enumerate());
     }
 
-    internal static IReadOnlyList<AdapterSnapshot> Enumerate() => Merge(ReadInterfaces(), ReadDevices());
+    internal AdapterEnumeration Enumerate() => Enumerate(ReadInterfaces, ReadDevicesWithError, _log);
+
+    /// <summary>
+    /// Reads both views and reports which of them succeeded. A failed view never
+    /// turns into an assertion that an adapter is enabled: the affected adapters
+    /// carry <see cref="AdapterEnabledState.Unknown"/> and the enumeration is
+    /// marked incomplete.
+    /// </summary>
+    internal static AdapterEnumeration Enumerate(
+        Func<IReadOnlyList<InterfaceRow>> readInterfaces,
+        Func<DeviceReadResult> readDevices,
+        IAppLog? log = null)
+    {
+        IReadOnlyList<InterfaceRow>? interfaces = null;
+        Exception? interfaceError = null;
+
+        try
+        {
+            interfaces = readInterfaces();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Any other failure is an unavailable view, not a reason to guess:
+            // callers fail closed on the incomplete observation, and only the
+            // exception type name is logged so no device identifier can leak
+            // through a message. Out of memory is not a view failure.
+            interfaceError = exception;
+            log?.LogWarning("catalog.interfaces_failed", ("error", exception.GetType().Name));
+        }
+
+        DeviceReadResult devices;
+
+        try
+        {
+            devices = readDevices();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            devices = new DeviceReadResult(new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase), exception);
+        }
+
+        if (devices.Error is not null)
+        {
+            log?.LogWarning("catalog.wmi_failed", ("error", devices.Error.GetType().Name));
+        }
+
+        if (interfaces is null)
+        {
+            return devices.Error is null
+                ? new AdapterEnumeration(
+                    Merge(Array.Empty<InterfaceRow>(), devices.Devices),
+                    AdapterEnumerationCompleteness.DevicesOnly,
+                    interfaceError?.GetType().Name)
+                : new AdapterEnumeration(
+                    Array.Empty<AdapterSnapshot>(),
+                    AdapterEnumerationCompleteness.Failed,
+                    CombineErrors(interfaceError, devices.Error));
+        }
+
+        if (devices.Error is not null)
+        {
+            // A partial or failed WMI read cannot tell which device rows are
+            // trustworthy, so none of them are used; every interface becomes
+            // Unknown until a complete observation succeeds.
+            return new AdapterEnumeration(
+                Merge(interfaces, EmptyDevices()),
+                AdapterEnumerationCompleteness.InterfacesOnly,
+                devices.Error.GetType().Name);
+        }
+
+        return new AdapterEnumeration(
+            Merge(interfaces, devices.Devices),
+            AdapterEnumerationCompleteness.Complete);
+    }
+
+    private static string CombineErrors(Exception? interfaceError, Exception deviceError) =>
+        interfaceError is null
+            ? deviceError.GetType().Name
+            : $"{interfaceError.GetType().Name}; {deviceError.GetType().Name}";
 
     /// <summary>
     /// Combines the two views into one classified list. Split from the WMI and
@@ -63,7 +150,7 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                 device?.PhysicalAdapter,
                 nic.HasMacAddress);
 
-            snapshots.Add(new AdapterSnapshot(facts, IsEnabledByDevice(device?.NetEnabled), AdapterClassifier.Classify(facts)));
+            snapshots.Add(new AdapterSnapshot(facts, EnabledState(device?.NetEnabled), AdapterClassifier.Classify(facts)));
         }
 
         // Adapters that exist as devices but are not reported by the network
@@ -85,7 +172,7 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                 device.PhysicalAdapter,
                 HasMacAddress: false);
 
-            snapshots.Add(new AdapterSnapshot(facts, IsEnabledByDevice(device.NetEnabled), AdapterClassifier.Classify(facts)));
+            snapshots.Add(new AdapterSnapshot(facts, EnabledState(device.NetEnabled), AdapterClassifier.Classify(facts)));
         }
 
         return snapshots;
@@ -93,16 +180,19 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
 
     /// <summary>
     /// Whether the device is enabled, as reported by WMI rather than inferred
-    /// from the presence of a network interface.
+    /// from the presence of a network interface. Presence and absence of a
+    /// usable WMI value are both Unknown: only a value read from a successful
+    /// device query is a fact the switch may act on.
     /// </summary>
-    /// <remarks>
-    /// Presence is not evidence of enablement. Windows keeps returning an
-    /// interface for a device it has just disabled, with the media state down,
-    /// and that is exactly the state a switch has to observe. A device the WMI
-    /// view does not know falls back to enabled, which matches the behaviour of
-    /// a machine where WMI is unavailable.
-    /// </remarks>
-    private static bool IsEnabledByDevice(bool? netEnabled) => netEnabled ?? true;
+    private static AdapterEnabledState EnabledState(bool? netEnabled) => netEnabled switch
+    {
+        true => AdapterEnabledState.Enabled,
+        false => AdapterEnabledState.Disabled,
+        null => AdapterEnabledState.Unknown,
+    };
+
+    private static Dictionary<string, DeviceRow> EmptyDevices() =>
+        new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
 
     private static List<InterfaceRow> ReadInterfaces()
     {
@@ -121,7 +211,7 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         return rows;
     }
 
-    private static Dictionary<string, DeviceRow> ReadDevices()
+    private static DeviceReadResult ReadDevicesWithError()
     {
         var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
 
@@ -153,20 +243,17 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
                         item["NetEnabled"] as bool?);
                 }
             }
-        }
-        catch (ManagementException)
-        {
-            // WMI is unavailable or the query failed. Classification degrades to
-            // the weaker evidence chain instead of failing the whole operation.
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-        catch (PlatformNotSupportedException)
-        {
-        }
 
-        return devices;
+            return new DeviceReadResult(devices, Error: null);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The caller receives the failure and marks the observation
+            // incomplete; a partial dictionary is discarded so no half-read
+            // device row can be mistaken for a fact. Only the exception type
+            // name is kept or logged, never the message.
+            return new DeviceReadResult(EmptyDevices(), exception);
+        }
     }
 
     private static string NormalizeGuid(string? value)
@@ -194,4 +281,9 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         string? PnpDeviceId,
         bool? PhysicalAdapter,
         bool? NetEnabled);
+
+    /// <summary>Result of reading the WMI device view, including a failure.</summary>
+    /// <param name="Devices">Device rows; empty when the read failed.</param>
+    /// <param name="Error">Failure that stopped the read, or null.</param>
+    internal sealed record DeviceReadResult(IReadOnlyDictionary<string, DeviceRow> Devices, Exception? Error);
 }
