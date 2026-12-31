@@ -244,9 +244,18 @@ Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
 
 No MAC address, SSID, IP address, host name or user name is stored. Writing is
 atomic: a `.tmp` sibling is written, flushed to disk with `Flush(flushToDisk)`,
-then renamed over the target. A file that cannot be parsed, or that carries
-another `version`, is renamed to `state.json.corrupt-<timestamp>` so the next
-start is not blocked by it again.
+then renamed over the target.
+
+Reading validates the document strictly before using it: valid JSON of at most
+1 MiB, `version` 1, `mode` `disconnected`, a non-blank `updated_utc`, and 1 to
+1024 entries. Each entry needs a non-blank `interface_id` whose brace-normalised
+value is not empty, a non-blank `connection_name`, a `pnp_device_id` that is
+null or a string of at most 512 characters without control characters, and a
+boolean `was_enabled`. `StateJournal.Read` renames a file that fails validation
+to `state.json.corrupt-<timestamp>` so the next start is not blocked by it
+again; an I/O error while opening leaves the file in place. `StateJournal.Inspect`
+applies the same validation without creating, logging, renaming or deleting
+anything, and is what the selftest's `--status` and `--plan` use.
 
 Recovery is fail-open. Disabling a device is persisted by the operating system
 across reboots, so a tool that is not running must not leave the machine offline:

@@ -129,9 +129,9 @@ none of them changes network state or writes to the state directory:
 | `--plan` | what a disconnect would disable, and what the next start would restore |
 | `--status` | one line: `state=connected|disconnected|faulted journal=<status> observation=complete|incomplete` |
 
-`--plan` and `--status` read `state.json` directly rather than through
-`StateJournal.Read`, because that method moves an unusable file aside and a
-diagnostic must not change anything. Both lines end with
+`--plan` and `--status` validate `state.json` through `StateJournal.Inspect`, a
+strict read-only path that never creates, logs, renames or deletes anything
+(unlike `StateJournal.Read`, which quarantines an invalid file). Both lines end with
 `observation=complete|incomplete`; the adapter list prints the same value, and
 adapters whose state could not be read show `enabled=unknown`. An incomplete
 observation means the WMI device view was unavailable or partial, so a switch

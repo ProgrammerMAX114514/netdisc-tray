@@ -165,7 +165,7 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Autostart/` | Executable path allow-list, `ITaskScheduler`/COM `WindowsTaskScheduler`, `AutostartManager` |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
-| `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal`, atomic write |
+| `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal` (atomic write, strict validation, read-only `Inspect`) |
 | `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `WindowsSessionProbe`, rollback |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |

@@ -27,6 +27,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ### Security
 
+- The state journal is validated strictly before use: at most 1 MiB and 1024
+  entries, required fields, non-blank identifiers and a PnP device id without
+  control characters and at most 512 characters. `StateJournal.Read` quarantines
+  an invalid file; `StateJournal.Inspect` performs the same validation without
+  creating, logging, renaming or deleting anything, and the selftest uses it for
+  `--status` and `--plan`.
 - The switching tools are started by absolute path under the system directory
   (normally `%SystemRoot%\System32`), and `ProcessRunner` runs every child with
   that directory as its working directory and rejects a relative or bare
