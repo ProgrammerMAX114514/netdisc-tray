@@ -70,6 +70,16 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   different definition is reported as a conflict, and the definition is read
   back after create and delete (a failed read-back removes and confirms the
   task).
+- The VirusTotal gate validates the API response before judging it: the report
+  id must equal the local SHA-256, every per-engine category must be known, and
+  the per-category stats must equal the counts derived from the engine results.
+  Detections are limited to `malicious` and `suspicious` and require an
+  allowlist match for both engine and category; `undetected`, `harmless`,
+  `timeout`, `confirmed-timeout`, `failure` and `type-unsupported` are recorded
+  but do not block. Unknown categories, inconsistent stats, malformed responses
+  or invalid allowlists fail closed, and the Markdown summary escapes table
+  separators and newlines. `tests/test_vt_scan.py` covers these paths and runs
+  in the `Text hygiene` CI job.
 
 ## [0.1.0-beta] - 2026-12-20
 
