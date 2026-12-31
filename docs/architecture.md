@@ -215,7 +215,7 @@ The tray state is not only the result of the last request. Windows raises
 `NetworkChange.NetworkAddressChanged` for address changes, and the context also
 polls every thirty seconds as a backstop for what the event does not report: a
 driver reset that leaves the address alone, or an event that arrives before the
-device state has settled. Both entries call `RequestRefresh` on
+device state has settled. Both entries call `RequestRefreshAsync` on
 `StatusRefreshCoordinator`, which runs the enumeration off the UI thread and
 coalesces a burst of address events into one queued refresh. Every request carries
 an increasing sequence number, and a refresh captures `ToggleCoordinator.Version`

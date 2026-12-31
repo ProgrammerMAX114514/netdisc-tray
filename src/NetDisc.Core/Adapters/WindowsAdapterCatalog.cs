@@ -306,6 +306,19 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         ReturnImmediately = false,
     };
 
+    /// <summary>
+    /// Connection options for the local WMI scope. Without an explicit timeout
+    /// the connection default is unbounded, so a wedged provider could hold the
+    /// worker thread inside ConnectServer forever.
+    /// </summary>
+    internal static System.Management.ConnectionOptions CreateConnectionOptions() => new()
+    {
+        Timeout = WmiQueryTimeout,
+    };
+
+    private static System.Management.ManagementScope CreateScope() =>
+        new(@"root\CIMV2", CreateConnectionOptions());
+
     private static DeviceReadResult ReadDevicesWithError()
     {
         var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
@@ -313,7 +326,7 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         try
         {
             using var searcher = new ManagementObjectSearcher(
-                new ManagementScope(@"root\CIMV2"),
+                CreateScope(),
                 new ObjectQuery(AdapterQuery),
                 CreateEnumerationOptions());
             using var results = searcher.Get();

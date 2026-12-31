@@ -158,7 +158,7 @@ failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍
 托盘状态不只来自最后一个请求。Windows 对地址变化会抛
 `NetworkChange.NetworkAddressChanged`，上下文另外每 30 秒轮询一次，兜住事件不报告的
 情况：驱动重置而地址未变，或事件在设备状态稳定之前就到达。两个入口都调用
-`StatusRefreshCoordinator.RequestRefresh`：枚举在工作线程执行，并把一串地址事件合并
+`StatusRefreshCoordinator.RequestRefreshAsync`：枚举在工作线程执行，并把一串地址事件合并
 成一次排队刷新。每次请求带递增序号，刷新在枚举前记录 `ToggleCoordinator.Version`。
 如果结果返回时已有更新的请求、已有切换开始、刷新正因切换而暂停，或上下文已释放，结果
 会被丢弃：既不调用 `Observe` 也不重绘菜单。WMI 查询受 5 秒超时约束，超时表现为观测

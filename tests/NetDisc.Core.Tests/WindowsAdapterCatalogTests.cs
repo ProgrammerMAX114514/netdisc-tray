@@ -229,6 +229,14 @@ public sealed class WindowsAdapterCatalogTests
     }
 
     [Fact]
+    public void WmiConnectionOptionsCarryATimeout()
+    {
+        var options = WindowsAdapterCatalog.CreateConnectionOptions();
+
+        Assert.Equal(TimeSpan.FromSeconds(5), options.Timeout);
+    }
+
+    [Fact]
     public void TimedOutWmiReadIsAnIncompleteObservationNotASuccess()
     {
         var log = new RecordingLog();

@@ -244,7 +244,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         PostUi(() =>
         {
-            if (!_disposed)
+            // A switch may have started on the UI thread after the worker
+            // checked the sequence and version but before this posted callback
+            // ran. The busy paint from the switch wins; the post-switch
+            // RefreshNowAsync repaints the real result once _switching is false.
+            if (!_disposed && !_switching)
             {
                 ApplyState(snapshot.State, snapshot.EnabledPhysicalAdapters, snapshot.ObservationComplete);
             }
