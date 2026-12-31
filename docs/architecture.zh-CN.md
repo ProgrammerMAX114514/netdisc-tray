@@ -12,7 +12,8 @@ NetDisc.Core（不引用 WinForms）
     Adapters    AdapterFacts、AdapterClassification、AdapterClassifier、
                 AdapterSnapshot、AdapterEnumeration、WindowsAdapterCatalog
     Processes   ProcessRunner
-    State       StateDocument、StateJournal
+    State       StateDocument、StateJournal、LegacyJournalMigrator
+    Storage     ProtectedStorageLayout、WindowsStorageSecurity、PathSafety
     Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
                 ToggleState、ToggleCoordinator、SessionProbe
     Autostart   AutostartManager、ExecutablePathPolicy、ITaskScheduler、
@@ -106,8 +107,11 @@ WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `N
 ## 恢复
 
 恢复读取状态日志，启用其中 `was_enabled = true` 的网卡。它不会重新分类，也不会启用
-日志里没有提到的网卡。只有完整观测确认全部记录目标均已启用或已不存在后才清除日志；
-观测不完整或目标状态未知时保持 `Faulted` 并保留日志。
+日志里没有提到的网卡；即使分类器现在会排除某块网卡，日志记录的它仍会被恢复。日志只是
+身份记录：命令使用实时快照的连接名与 PnP 设备 ID。日志与实时快照都带 PnP 设备 ID
+且不一致时，恢复返回 `Faulted`、`pnp_mismatch`，并保留日志。只有完整观测确认全部
+记录目标均已启用或已不存在后才清除日志；观测不完整或目标状态未知时保持 `Faulted`
+并保留日志。完整观测中已不存在的目标视为已恢复，因为下次启动也无法启用它。
 
 状态日志不存在时返回 `JournalMissing`，什么都不动。日志一旦丢失，本工具做的禁用与
 用户自己做的禁用就无法区分，把两者一起启用会撤销用户的刻意操作。对话框会说明这一点
@@ -159,12 +163,34 @@ failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍
 刷新调用 `ToggleCoordinator.Observe`，这是对账而不是切换：它拿状态日志与观测结果对比，
 从不写网卡。完整观测显示日志记录的网卡全都重新启用、或均已不存在时，记录已不描述任何
 东西，于是被丢弃、状态回到 `Connected`；至少一块仍禁用则保持 `Disconnected`。观测不
-完整或记录目标状态未知时，日志与状态都保持不动。`Faulted` 不动：上一次操作没干净
+完整、记录目标状态未知或日志中的 PnP 设备 ID 与实时设备不一致时，日志与状态都保持
+不动。`Faulted` 不动：上一次操作没干净
 结束，轮询无法判断机器是否真的好，只有显式请求或下次启动才能改它。
+
+## 受保护的状态目录
+
+状态与日志位于 `%ProgramData%\NetDiscTray`（`state.json`、`logs`，按需创建
+`legacy`）。根目录与 `logs` 必须是真实目录、不是重解析点，所有者是 SYSTEM 或
+Administrators，使用受保护 DACL：SYSTEM 与 Administrators 完全控制，BUILTIN\Users
+读取与执行，不存在其他规则；强制完整性标签为 High 且 no-write-up
+（`S:(ML;OICI;NW;;;HI)`），由子项继承。创建目录时把该安全描述符直接传给
+`CreateDirectoryW`，让目录从创建起就处于受保护状态；提权进程只在创建调用期间启用
+SeRestorePrivilege 与 SeSecurityPrivilege。创建后及之后每次启动，
+`WindowsStorageSecurity` 以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开路径、核对最终路径，
+并回读 owner、DACL 与完整性标签。预置目录、联接、错误所有者、放宽的 ACL 或标签不符
+都会报错拒绝启动；托盘绝不接管目录、不自行修复 ACL、也不回退到用户可写路径。保留
+Users 只读是有意为之：非提权自检需要读取状态日志与日志。
+
+旧版本留在 `%LOCALAPPDATA%\NetDiscTray\state.json` 的日志视为不可信。
+`LegacyJournalMigrator` 先用 `StateJournal.Inspect` 校验，写入受保护副本并回读，
+把原始字节备份到 `legacy\state.json.<时间戳>.bak` 并附匹配的 `.sha256` 文件，最后才
+删除旧文件。非法旧文件会在旧目录改名为 `state.json.legacy-invalid-<时间戳>` 并按无
+日志处理；旧日志不迁移。所有状态日志与日志路径在打开或替换前都检查重解析点，状态
+日志临时文件使用随机名与 `FileMode.CreateNew`。
 
 ## 状态日志
 
-位置：`%LOCALAPPDATA%\NetDiscTray\state.json`。
+位置：`%ProgramData%\NetDiscTray\state.json`。
 
 ```json
 {
@@ -182,8 +208,8 @@ failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍
 }
 ```
 
-不存 MAC、SSID、IP、主机名与用户名。写入是原子的：同目录 `.tmp` 文件先写、
-`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。
+不存 MAC、SSID、IP、主机名与用户名。写入是原子的：同目录随机命名的
+`.<guid>.tmp` 文件以 `CreateNew` 创建，`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。
 
 读取会在使用前严格校验文档：合法 JSON、不超过 1 MiB、`version` 为 1、`mode` 为
 `disconnected`、`updated_utc` 非空白、条目数 1 到 1024。每条条目要求 `interface_id`
@@ -203,8 +229,10 @@ null 或长度不超过 512 且无控制字符的字符串、`was_enabled` 为�
 
 | 用途 | 路径 |
 | --- | --- |
-| 状态 | `%LOCALAPPDATA%\NetDiscTray\state.json` |
-| 日志 | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`；当日文件超过 1 MiB 后另有 `netdisc-yyyyMMdd.1.log` |
+| 状态 | `%ProgramData%\NetDiscTray\state.json` |
+| 日志 | `%ProgramData%\NetDiscTray\logs\netdisc-yyyyMMdd.log`；当日文件超过 1 MiB 后另有 `netdisc-yyyyMMdd.1.log` |
+| 旧日志输入 | `%LOCALAPPDATA%\NetDiscTray\state.json`（只读一次，从不写入） |
+| 旧日志备份 | `%ProgramData%\NetDiscTray\legacy\state.json.<时间戳>.bak` 与 `.sha256` |
 | 安装 | `%ProgramFiles%\NetDiscTray` |
 
 安装路径固定，是因为以用户可用的最高权限运行的计划任务不能指向用户可写目录。

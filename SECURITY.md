@@ -48,6 +48,27 @@ directory as its working directory and rejects a relative or bare executable
 name. The working directory and the search path therefore cannot redirect a tool
 the elevated process runs.
 
+State and logs live under `%ProgramData%\NetDiscTray` (the journal is
+`state.json`, logs are under `logs`). Before anything is written the tray
+requires the root and `logs` directories to be real directories, not junctions
+or symbolic links, owned by SYSTEM or Administrators, with a protected DACL
+that grants full control only to SYSTEM and Administrators and read/execute to
+Users, and a mandatory integrity label of High with no write-up. On first start
+the tray creates each directory atomically with that security descriptor and
+reads it back; if a directory already exists with another owner, a looser DACL,
+a different label or as a reparse point, startup is refused with an error
+instead of taking the folder over or falling back to a per-user directory. The
+same reparse-point checks guard journal and log access. Users read/execute is
+kept so the non-elevated selftest can read `state.json` and the logs.
+
+A journal left by earlier builds under `%LOCALAPPDATA%\NetDiscTray\state.json`
+is imported once. It is validated by the read-only `Inspect` path, written to
+the protected location and read back, copied to
+`%ProgramData%\NetDiscTray\legacy\state.json.<timestamp>.bak` with a
+`.sha256` checksum, and only then removed from the old location. An invalid
+legacy file is renamed `state.json.legacy-invalid-<timestamp>` in the old
+directory and is never used for recovery. Old logs are not migrated.
+
 Disconnecting is refused inside a Remote Desktop session. The session flag is
 read through `GetSystemMetrics(SM_REMOTESESSION)` before the journal is written
 and before any adapter is touched: the request returns `RemoteSessionBlocked`,
@@ -107,7 +128,13 @@ explicit reconnect reports that it has no record, and a start does not touch the
 machine. Enabling every disabled adapter instead would also undo a disable the
 user made outside this tool, and the tool has no way to tell the two apart. The
 journal is cleared only after a complete observation confirms every recorded
-adapter is enabled or gone.
+adapter is enabled or gone. Recovery does not re-classify adapters: a recorded
+adapter is restored even when the classifier would now exclude it, because the
+journal is only the identity record. The command uses the live snapshot's
+connection name and PnP device id. If the journal and the live snapshot both
+carry a PnP device id and they differ, recovery fails with `pnp_mismatch`, sets
+the state to `Faulted` and keeps the journal; a target absent from a complete
+observation counts as restored.
 
 A background refresh, triggered by network address events and a thirty second
 poll, re-reads the adapter state. It reconciles and never writes an adapter: when
@@ -161,7 +188,7 @@ tracks it.
 Intentional properties of the current code:
 
 - No network access, no telemetry, no auto-update, no crash upload.
-- The log stays under `%LOCALAPPDATA%\NetDiscTray`. It records timestamps and
+- The log stays under `%PROGRAMDATA%\NetDiscTray\logs`. It records timestamps and
   event names, plus the fields each event carries: adapter counts, connection
   names, the requested state, outcomes, exit codes, detail strings and the log
   folder path. It does not record a MAC address, SSID, IP address, host name or
@@ -196,8 +223,8 @@ resources and no URL literal anywhere in `src/` or `tests/` - and none in the
 flagged assembly either, which was checked directly. The tree has two process
 start sites: `TrayApplicationContext.TryStartShell`, which opens the log directory
 through the shell, and `ProcessRunner`, which runs `netsh.exe` and `pnputil.exe`
-with an argument list. Every file write goes to `%LOCALAPPDATA%\NetDiscTray` or to a temporary
-directory a test created for itself.
+with an argument list. Every file write goes to `%PROGRAMDATA%\NetDiscTray` or to a
+temporary directory a test created for itself.
 
 ### Release artifact case
 

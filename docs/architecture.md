@@ -12,7 +12,8 @@ NetDisc.Core (no WinForms)
     Adapters    AdapterFacts, AdapterClassification, AdapterClassifier,
                 AdapterSnapshot, AdapterEnumeration, WindowsAdapterCatalog
     Processes   ProcessRunner
-    State       StateDocument, StateJournal
+    State       StateDocument, StateJournal, LegacyJournalMigrator
+    Storage     ProtectedStorageLayout, WindowsStorageSecurity, PathSafety
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
                 ToggleState, ToggleCoordinator, SessionProbe
     Autostart   AutostartManager, ExecutablePathPolicy, ITaskScheduler,
@@ -144,10 +145,15 @@ reported.
 
 Reconnect reads the journal and enables the adapters recorded with
 `was_enabled = true`. It does not re-classify the machine and does not enable an
-adapter the journal does not mention. It clears the journal only after a complete
-observation verifies every recorded adapter is enabled or gone; an incomplete
-observation or an unknown state leaves the tool in `Faulted` and keeps the
-journal.
+adapter the journal does not mention; an adapter the classifier would now exclude
+is still restored. The journal is only the identity record: the command uses the
+live snapshot's connection name and PnP device id. If the journal and the live
+snapshot both carry a PnP device id and they differ, recovery returns
+`Faulted` with `pnp_mismatch` and keeps the journal. It clears the journal only
+after a complete observation verifies every recorded adapter is enabled or gone;
+an incomplete observation or an unknown state leaves the tool in `Faulted` and
+keeps the journal. A target absent from a complete observation counts as restored,
+because the next start could never enable it.
 
 A missing journal is reported as `JournalMissing` and nothing is touched. Once
 the journal is gone, a disable this tool performed and a disable the user
@@ -217,14 +223,43 @@ switch: it compares the journal against the observation and never writes an
 adapter. When a complete observation shows every recorded adapter is enabled
 again or no longer present, the journal describes nothing, so it is dropped and
 the state returns to `Connected`. When at least one is still disabled the state
-is `Disconnected`. An incomplete observation or an unknown recorded state leaves
-the journal and the state alone. `Faulted` is left alone: an earlier operation
+is `Disconnected`. An incomplete observation, an unknown recorded state or a
+journal PnP id that differs from the live device leaves the journal and the
+state alone. `Faulted` is left alone: an earlier operation
 did not finish cleanly, and a poll cannot tell whether the machine is fine, so
 only an explicit request or the next start may clear it.
 
+## Protected state directory
+
+State and logs live under `%ProgramData%\NetDiscTray` (`state.json`, `logs` and
+on demand `legacy`). The root and `logs` directories must be real directories,
+not reparse points, owned by SYSTEM or Administrators, with a protected DACL:
+SYSTEM and Administrators have full control, BUILTIN\Users has read and execute,
+and no other rule exists. The mandatory integrity label is High with no
+write-up (`S:(ML;OICI;NW;;;HI)`), inherited by children. Creating a directory
+passes that security descriptor to `CreateDirectoryW` so it exists in the
+protected state from its first moment; the elevated process enables
+SeRestorePrivilege and SeSecurityPrivilege only around that call. After creation
+and on every later start, `WindowsStorageSecurity` opens the path with
+`FILE_FLAG_OPEN_REPARSE_POINT`, compares the final path, and reads back owner,
+DACL and integrity label. A pre-created directory, junction, wrong owner, looser
+ACL or different label is refused with an error; the tray never takes the folder
+over, repairs its ACL or falls back to a user-writable path. Users read/execute
+is deliberate: the non-elevated selftest can read the journal and logs.
+
+A journal left by earlier builds at `%LOCALAPPDATA%\NetDiscTray\state.json` is
+untrusted. `LegacyJournalMigrator` validates it with `StateJournal.Inspect`, writes
+the protected copy and reads it back, stores the exact original bytes in
+`legacy\state.json.<timestamp>.bak` with a matching `.sha256` file, and only
+then deletes the old file. An invalid legacy file is renamed
+`state.json.legacy-invalid-<timestamp>` in the old directory and treated as no
+journal; old logs are not migrated. Every journal and log path is checked for
+reparse points before it is opened or replaced, and journal temporary files use a
+random name with `FileMode.CreateNew`.
+
 ## State journal
 
-Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
+Location: `%ProgramData%\NetDiscTray\state.json`.
 
 ```json
 {
@@ -243,8 +278,8 @@ Location: `%LOCALAPPDATA%\NetDiscTray\state.json`.
 ```
 
 No MAC address, SSID, IP address, host name or user name is stored. Writing is
-atomic: a `.tmp` sibling is written, flushed to disk with `Flush(flushToDisk)`,
-then renamed over the target.
+atomic: a randomly named `.<guid>.tmp` sibling is created with `CreateNew`,
+flushed to disk with `Flush(flushToDisk)`, then renamed over the target.
 
 Reading validates the document strictly before using it: valid JSON of at most
 1 MiB, `version` 1, `mode` `disconnected`, a non-blank `updated_utc`, and 1 to
@@ -268,8 +303,10 @@ explicit - a disconnection does not survive a restart.
 
 | Purpose | Path |
 | --- | --- |
-| State | `%LOCALAPPDATA%\NetDiscTray\state.json` |
-| Logs | `%LOCALAPPDATA%\NetDiscTray\logs\netdisc-yyyyMMdd.log`, plus `netdisc-yyyyMMdd.1.log` once the daily file passes 1 MiB |
+| State | `%ProgramData%\NetDiscTray\state.json` |
+| Logs | `%ProgramData%\NetDiscTray\logs\netdisc-yyyyMMdd.log`, plus `netdisc-yyyyMMdd.1.log` once the daily file passes 1 MiB |
+| Legacy journal input | `%LOCALAPPDATA%\NetDiscTray\state.json` (read once, never written) |
+| Legacy backup | `%ProgramData%\NetDiscTray\legacy\state.json.<timestamp>.bak` with `.sha256` |
 | Installation | `%ProgramFiles%\NetDiscTray` |
 
 The installation path is fixed because a scheduled task that runs as the user

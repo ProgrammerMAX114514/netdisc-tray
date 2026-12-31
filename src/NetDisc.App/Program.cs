@@ -8,6 +8,7 @@ using NetDisc.Core.Autostart;
 using NetDisc.Core.Logging;
 using NetDisc.Core.Processes;
 using NetDisc.Core.State;
+using NetDisc.Core.Storage;
 using NetDisc.Core.Switching;
 
 namespace NetDisc.App;
@@ -19,7 +20,33 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        AppPaths.EnsureCreated();
+        var silent = Array.Exists(
+            args,
+            argument => string.Equals(argument, "--autostart", StringComparison.OrdinalIgnoreCase));
+
+        var forceEnableAll = Array.Exists(
+            args,
+            argument => string.Equals(argument, "--force-enable-all", StringComparison.OrdinalIgnoreCase));
+
+        var allowRemote = Array.Exists(
+            args,
+            argument => string.Equals(argument, "--allow-remote", StringComparison.OrdinalIgnoreCase));
+
+        var storage = new WindowsStorageSecurity();
+        var root = ProtectedStorageLayout.EnsureDirectory(storage, AppPaths.RootDirectory);
+
+        if (!root.Succeeded)
+        {
+            return FailStorage(root.Detail, silent);
+        }
+
+        var logs = ProtectedStorageLayout.EnsureDirectory(storage, AppPaths.LogDirectory);
+
+        if (!logs.Succeeded)
+        {
+            return FailStorage(logs.Detail, silent);
+        }
+
         using var log = new FileAppLog(AppPaths.LogDirectory);
 
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
@@ -36,18 +63,6 @@ internal static class Program
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-
-        var silent = Array.Exists(
-            args,
-            argument => string.Equals(argument, "--autostart", StringComparison.OrdinalIgnoreCase));
-
-        var forceEnableAll = Array.Exists(
-            args,
-            argument => string.Equals(argument, "--force-enable-all", StringComparison.OrdinalIgnoreCase));
-
-        var allowRemote = Array.Exists(
-            args,
-            argument => string.Equals(argument, "--allow-remote", StringComparison.OrdinalIgnoreCase));
 
         try
         {
@@ -75,6 +90,27 @@ internal static class Program
                 }
 
                 return 1;
+            }
+
+            var migration = LegacyJournalMigrator.Migrate(
+                AppPaths.LegacyStateFile,
+                AppPaths.StateFile,
+                AppPaths.LegacyBackupDirectory,
+                storage,
+                log);
+
+            if (migration.Outcome == LegacyMigrationOutcome.Failed)
+            {
+                if (!silent)
+                {
+                    MessageBox.Show(
+                        Strings.LegacyJournalMigrationFailed,
+                        Strings.AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+
+                return 2;
             }
 
             var sessionProbe = new WindowsSessionProbe();
@@ -152,5 +188,19 @@ internal static class Program
 
             return 2;
         }
+    }
+
+    private static int FailStorage(string? detail, bool silent)
+    {
+        if (!silent)
+        {
+            MessageBox.Show(
+                Strings.StorageUnavailable(detail),
+                Strings.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+
+        return 2;
     }
 }

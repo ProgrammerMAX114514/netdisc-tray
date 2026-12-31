@@ -32,7 +32,12 @@ different definition is reported as a conflict instead of overwritten, and the
 definition is read back after every change. The task runs as the current user
 with the highest privileges available to that user (not SYSTEM), and only
 accepts an executable inside Program Files. `About` shows the
-build version and the repository link. Release artifacts pass a VirusTotal gate
+build version and the repository link. State and logs live under
+`%ProgramData%\NetDiscTray`, with a protected SYSTEM/Administrators write and
+Users read-only DACL and a High no-write-up label; a pre-created directory,
+reparse point, wrong owner or looser ACL refuses startup, and the legacy
+User AppData journal is imported once after validation and backed up. Release
+artifacts pass a VirusTotal gate
 (`tools/vt_scan.py` with `tools/vt-allowlist.json`) before publication. Never
 describe planned behaviour in the present tense, in code comments, README, `SECURITY.md`
 or a pull request body.
@@ -165,7 +170,8 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Autostart/` | Executable path allow-list, `ITaskScheduler`/COM `WindowsTaskScheduler`, `AutostartManager` |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
-| `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal` (atomic write, strict validation, read-only `Inspect`) |
+| `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal` (atomic write, strict validation, read-only `Inspect`), `LegacyJournalMigrator` |
+| `src/NetDisc.Core/Storage/` | `ProtectedStorageLayout` policy/validation, `WindowsStorageSecurity` ACL/label creation and readback, `PathSafety` reparse-point checks |
 | `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `WindowsSessionProbe`, rollback |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |

@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using NetDisc.Core.Adapters;
 using NetDisc.Core.Logging;
 using NetDisc.Core.Processes;
+using NetDisc.Core.Storage;
 using NetDisc.Core.Switching;
 
 namespace NetDisc.Core.Tests;
@@ -143,6 +144,61 @@ internal sealed class FakeSwitcher : IAdapterSwitcher
 
         return result;
     }
+}
+
+/// <summary>Snapshots that satisfy the protected storage policy, for tests.</summary>
+internal static class StorageTestData
+{
+    public static IReadOnlyList<StorageAccessRule> ExpectedRules() =>
+    [
+        new StorageAccessRule(
+            ProtectedStorageLayout.SystemSid,
+            ProtectedStorageLayout.FullControlRights,
+            IsAllow: true,
+            IsInherited: false,
+            ContainerInherit: true,
+            ObjectInherit: true,
+            InheritOnly: false,
+            NoPropagateInherit: false),
+        new StorageAccessRule(
+            ProtectedStorageLayout.AdministratorsSid,
+            ProtectedStorageLayout.FullControlRights,
+            IsAllow: true,
+            IsInherited: false,
+            ContainerInherit: true,
+            ObjectInherit: true,
+            InheritOnly: false,
+            NoPropagateInherit: false),
+        new StorageAccessRule(
+            ProtectedStorageLayout.UsersSid,
+            ProtectedStorageLayout.ReadAndExecuteRights,
+            IsAllow: true,
+            IsInherited: false,
+            ContainerInherit: true,
+            ObjectInherit: true,
+            InheritOnly: false,
+            NoPropagateInherit: false),
+    ];
+
+    public static StorageDirectorySnapshot Missing() => new(
+        Exists: false,
+        IsDirectory: false,
+        IsReparsePoint: false,
+        FinalPath: null,
+        OwnerSid: null,
+        AccessRulesProtected: false,
+        AccessRules: Array.Empty<StorageAccessRule>(),
+        IntegritySddl: null);
+
+    public static StorageDirectorySnapshot Valid(string path) => new(
+        Exists: true,
+        IsDirectory: true,
+        IsReparsePoint: false,
+        FinalPath: @"\\?\" + Path.GetFullPath(path),
+        OwnerSid: ProtectedStorageLayout.AdministratorsSid,
+        AccessRulesProtected: true,
+        AccessRules: ExpectedRules(),
+        IntegritySddl: ProtectedStorageLayout.ExpectedIntegritySddl);
 }
 
 /// <summary>Log that stores what was written, so a test can assert on events.</summary>

@@ -65,6 +65,9 @@ internal static class Strings
 
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
+    public const string LegacyJournalMigrationFailed =
+        "NetDisc Tray could not import the existing state journal into its protected data folder. The old journal was left in place; check disk space and folder permissions, then start again.";
+
     public const string AutostartNeedsProgramFiles =
         "Start with Windows is unavailable here. The logon task runs as you with the highest privileges available to your account - not as SYSTEM - so the executable must be inside Program Files (%ProgramFiles%\\NetDiscTray); a user-writable location would let anything replace the executable and run with your elevated token at the next logon.";
 
@@ -72,6 +75,11 @@ internal static class Strings
         adapters == 0
             ? "Status: connected (no adapters)"
             : string.Create(CultureInfo.InvariantCulture, $"Status: connected ({adapters} adapters)");
+
+    public static string StorageUnavailable(string? detail) =>
+        string.IsNullOrEmpty(detail)
+            ? "NetDisc Tray cannot start because its data folder (%ProgramData%\\NetDiscTray) is not safe to use. Only SYSTEM and Administrators may own or write it, Users may read it, and it must not be a junction or symbolic link. Fix the folder permissions, or remove the folder and start again as an administrator."
+            : string.Create(CultureInfo.InvariantCulture, $"NetDisc Tray cannot start because its data folder (%ProgramData%\\NetDiscTray) is not safe to use ({detail}). Only SYSTEM and Administrators may own or write it, Users may read it, and it must not be a junction or symbolic link. Fix the folder permissions, or remove the folder and start again as an administrator.");
 
     public static string AboutVersion(string version) =>
         string.Create(CultureInfo.InvariantCulture, $"Version {version}");

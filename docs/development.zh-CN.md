@@ -108,9 +108,10 @@ dotnet run --project tools/NetDisc.Selftest -- --json artifacts/selftest.json
 | `--plan` | 一次断网会禁用哪些网卡，下次启动会恢复哪些 |
 | `--status` | 一行：`state=connected\|disconnected\|faulted journal=<状态> observation=complete\|incomplete` |
 
-`--plan` 与 `--status` 通过 `StateJournal.Inspect` 校验 `state.json`：这是严格只读
-路径，不创建、不写日志、不改名、不删除任何东西（`StateJournal.Read` 则会把非法文件
-隔离）。两行末尾都带
+`--plan` 与 `--status` 通过 `StateJournal.Inspect` 读取
+`%ProgramData%\NetDiscTray\state.json`：这是严格只读路径，不创建、不写日志、不改名、
+不删除任何东西（`StateJournal.Read` 则会把非法文件隔离）。受保护目录给
+BUILTIN\Users 读取与执行权限，因此自检无需提权。两行末尾都带
 `observation=complete|incomplete`；网卡清单打印同样的值，状态读不到的网卡显示
 `enabled=unknown`。不完整观测表示 WMI 设备视图不可用或不完整，切换会对这些网卡
 失败关闭而不是贸然操作。
