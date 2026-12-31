@@ -113,3 +113,6 @@ jobs:
 
       - name: Check text rules
         run: python tools/text_hygiene.py
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -p "test_*.py"
