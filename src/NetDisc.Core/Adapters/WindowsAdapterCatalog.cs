@@ -23,22 +23,81 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         "SELECT GUID, NetConnectionID, Name, PNPDeviceID, PhysicalAdapter, NetEnabled FROM Win32_NetworkAdapter " +
         "WHERE NetConnectionID IS NOT NULL";
 
+    /// <summary>Upper bound for the WMI query, so a stuck provider cannot hang a refresh.</summary>
+    internal static readonly TimeSpan WmiQueryTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>Minimum spacing between two failure warnings of the same view.</summary>
+    internal static readonly TimeSpan AlertInterval = TimeSpan.FromMinutes(5);
+
     private readonly IAppLog? _log;
+    private readonly AlertThrottle _interfaceFailureAlert;
+    private readonly AlertThrottle _deviceFailureAlert;
 
     /// <summary>Creates a catalog; <paramref name="log"/> receives view read failures.</summary>
-    public WindowsAdapterCatalog(IAppLog? log = null)
+    /// <param name="log">Application log, or null to discard failures.</param>
+    /// <param name="timeProvider">Clock for the failure alerts; system clock by default.</param>
+    public WindowsAdapterCatalog(IAppLog? log = null, TimeProvider? timeProvider = null)
     {
         _log = log;
+        var time = timeProvider ?? TimeProvider.System;
+        _interfaceFailureAlert = new AlertThrottle(AlertInterval, time);
+        _deviceFailureAlert = new AlertThrottle(AlertInterval, time);
     }
 
     /// <inheritdoc />
-    public ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(Enumerate());
+
+        // The WMI query and the network-stack walk block their calling thread.
+        // Running them on the thread pool keeps the UI thread responsive; the
+        // query itself is bounded by WmiQueryTimeout.
+        return await Task.Run(
+                () => Enumerate(
+                    ReadInterfaces,
+                    ReadDevicesWithError,
+                    _log,
+                    _interfaceFailureAlert,
+                    _deviceFailureAlert,
+                    cancellationToken),
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    internal AdapterEnumeration Enumerate() => Enumerate(ReadInterfaces, ReadDevicesWithError, _log);
+    internal AdapterEnumeration Enumerate() => Enumerate(
+        ReadInterfaces,
+        ReadDevicesWithError,
+        _log,
+        _interfaceFailureAlert,
+        _deviceFailureAlert,
+        CancellationToken.None);
+
+    /// <summary>
+    /// Runs the blocking enumeration for <paramref name="readInterfaces"/> and
+    /// <paramref name="readDevices"/> off the calling thread. The test hook lets
+    /// the non-blocking and cancellation behaviour be observed without WMI.
+    /// </summary>
+    internal static ValueTask<AdapterEnumeration> EnumerateAsync(
+        Func<IReadOnlyList<InterfaceRow>> readInterfaces,
+        Func<DeviceReadResult> readDevices,
+        IAppLog? log,
+        AlertThrottle? interfaceFailureAlert,
+        AlertThrottle? deviceFailureAlert,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return new ValueTask<AdapterEnumeration>(
+            Task.Run(
+                () => Enumerate(
+                    readInterfaces,
+                    readDevices,
+                    log,
+                    interfaceFailureAlert,
+                    deviceFailureAlert,
+                    cancellationToken),
+                cancellationToken));
+    }
 
     /// <summary>
     /// Reads both views and reports which of them succeeded. A failed view never
@@ -49,14 +108,30 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
     internal static AdapterEnumeration Enumerate(
         Func<IReadOnlyList<InterfaceRow>> readInterfaces,
         Func<DeviceReadResult> readDevices,
-        IAppLog? log = null)
+        IAppLog? log = null) =>
+        Enumerate(readInterfaces, readDevices, log, interfaceFailureAlert: null, deviceFailureAlert: null, CancellationToken.None);
+
+    /// <summary>
+    /// Reads both views, reporting each failed view at most as often as its
+    /// throttle allows. A null throttle reports every failure.
+    /// </summary>
+    internal static AdapterEnumeration Enumerate(
+        Func<IReadOnlyList<InterfaceRow>> readInterfaces,
+        Func<DeviceReadResult> readDevices,
+        IAppLog? log,
+        AlertThrottle? interfaceFailureAlert,
+        AlertThrottle? deviceFailureAlert,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         IReadOnlyList<InterfaceRow>? interfaces = null;
         Exception? interfaceError = null;
 
         try
         {
             interfaces = readInterfaces();
+            interfaceFailureAlert?.Reset();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -65,8 +140,14 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
             // exception type name is logged so no device identifier can leak
             // through a message. Out of memory is not a view failure.
             interfaceError = exception;
-            log?.LogWarning("catalog.interfaces_failed", ("error", exception.GetType().Name));
+
+            if (interfaceFailureAlert?.TryEmit() ?? true)
+            {
+                log?.LogWarning("catalog.interfaces_failed", ("error", exception.GetType().Name));
+            }
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         DeviceReadResult devices;
 
@@ -81,7 +162,14 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
 
         if (devices.Error is not null)
         {
-            log?.LogWarning("catalog.wmi_failed", ("error", devices.Error.GetType().Name));
+            if (deviceFailureAlert?.TryEmit() ?? true)
+            {
+                log?.LogWarning("catalog.wmi_failed", ("error", devices.Error.GetType().Name));
+            }
+        }
+        else
+        {
+            deviceFailureAlert?.Reset();
         }
 
         if (interfaces is null)
@@ -211,13 +299,23 @@ public sealed class WindowsAdapterCatalog : IAdapterCatalog
         return rows;
     }
 
+    /// <summary>The WMI enumeration options; the timeout bounds the query.</summary>
+    internal static System.Management.EnumerationOptions CreateEnumerationOptions() => new()
+    {
+        Timeout = WmiQueryTimeout,
+        ReturnImmediately = false,
+    };
+
     private static DeviceReadResult ReadDevicesWithError()
     {
         var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
-            using var searcher = new ManagementObjectSearcher(AdapterQuery);
+            using var searcher = new ManagementObjectSearcher(
+                new ManagementScope(@"root\CIMV2"),
+                new ObjectQuery(AdapterQuery),
+                CreateEnumerationOptions());
             using var results = searcher.Get();
 
             foreach (var entry in results)

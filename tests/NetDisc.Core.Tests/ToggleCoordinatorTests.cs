@@ -1368,6 +1368,138 @@ public sealed class ToggleCoordinatorTests
         Assert.True(log.Contains("toggle.verify_pnp_mismatch"));
     }
 
+    [Fact]
+    public async Task VersionAdvancesWhenASwitchStarts()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var before = coordinator.Version;
+        await coordinator.DisconnectAsync();
+
+        Assert.True(coordinator.Version > before);
+    }
+
+    [Fact]
+    public async Task ObserveRejectsASnapshotTakenBeforeASwitchStarted()
+    {
+        // A slow refresh captures the version, then a switch writes a journal.
+        // The snapshot it finally returns predates that journal and must not
+        // reconcile it: the journal survives and the state stays disconnected.
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var staleVersion = coordinator.Version;
+
+        var disconnected = await coordinator.DisconnectAsync();
+        Assert.Equal(ToggleState.Disconnected, disconnected.State);
+        Assert.True(journal.Exists);
+
+        adapter.Enabled = true;
+        var observation = await catalog.EnumerateAsync();
+
+        var stale = coordinator.Observe(observation, staleVersion);
+
+        Assert.Equal(ToggleOutcome.NothingToDo, stale.Outcome);
+        Assert.Equal("stale", stale.Detail);
+        Assert.True(journal.Exists);
+        Assert.Equal(ToggleState.Disconnected, coordinator.State);
+        Assert.False(log.Contains("toggle.observed_restored"));
+
+        var fresh = coordinator.Observe(observation, coordinator.Version);
+
+        Assert.Equal(ToggleState.Connected, fresh.State);
+        Assert.False(journal.Exists);
+    }
+
+    [Fact]
+    public async Task IncompleteObservationWarningsAreThrottledAndResetByACompleteOne()
+    {
+        var time = new ManualTimeProvider();
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, timeProvider: time);
+
+        catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+        var incomplete = await catalog.EnumerateAsync();
+
+        coordinator.Observe(incomplete);
+        coordinator.Observe(incomplete);
+        Assert.Equal(1, Count(log, "toggle.observation_incomplete"));
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        coordinator.Observe(incomplete);
+        Assert.Equal(2, Count(log, "toggle.observation_incomplete"));
+
+        catalog.Completeness = AdapterEnumerationCompleteness.Complete;
+        var complete = await catalog.EnumerateAsync();
+        coordinator.Observe(complete);
+        Assert.False(journal.Exists);
+
+        WriteJournal(journal, adapter);
+        catalog.Completeness = AdapterEnumerationCompleteness.InterfacesOnly;
+        var incompleteAgain = await catalog.EnumerateAsync();
+        coordinator.Observe(incompleteAgain);
+        Assert.Equal(3, Count(log, "toggle.observation_incomplete"));
+    }
+
+    [Fact]
+    public async Task UnknownStateWarningsAreThrottledAndResetByACompleteObservation()
+    {
+        var time = new ManualTimeProvider();
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, timeProvider: time);
+
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var unknown = await catalog.EnumerateAsync();
+
+        coordinator.Observe(unknown);
+        coordinator.Observe(unknown);
+        Assert.Equal(1, Count(log, "toggle.state_unknown"));
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        coordinator.Observe(unknown);
+        Assert.Equal(2, Count(log, "toggle.state_unknown"));
+
+        adapter.EnabledState = AdapterEnabledState.Enabled;
+        var complete = await catalog.EnumerateAsync();
+        coordinator.Observe(complete);
+
+        WriteJournal(journal, adapter);
+        adapter.EnabledState = AdapterEnabledState.Unknown;
+        var unknownAgain = await catalog.EnumerateAsync();
+        coordinator.Observe(unknownAgain);
+        Assert.Equal(3, Count(log, "toggle.state_unknown"));
+    }
+
+    private static int Count(RecordingLog log, string eventName) =>
+        log.Events.Count(name => string.Equals(name, eventName, StringComparison.Ordinal));
+
     private static void WriteJournal(StateJournal journal, MutableAdapter adapter) =>
         journal.Write(
             StateDocument.CreateDisconnected(

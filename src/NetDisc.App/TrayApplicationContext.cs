@@ -33,9 +33,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private const int PollIntervalMilliseconds = 30_000;
 
     private readonly IAppLog _log;
-    private readonly IAdapterCatalog _catalog;
     private readonly ToggleCoordinator _coordinator;
     private readonly AutostartManager _autostart;
+    private readonly StatusRefreshCoordinator _refresh;
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
@@ -47,8 +47,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private SynchronizationContext? _uiContext;
     private bool _switching;
-    private bool _refreshing;
-    private bool _refreshQueued;
     private bool _disposed;
     private bool _autostartBusy;
     private (ToggleState State, int Count, bool Switching, bool Complete)? _painted;
@@ -60,9 +58,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         AutostartManager autostart)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _autostart = autostart ?? throw new ArgumentNullException(nameof(autostart));
+        _refresh = new StatusRefreshCoordinator(
+            catalog ?? throw new ArgumentNullException(nameof(catalog)),
+            coordinator,
+            log,
+            ApplySnapshot);
 
         // All four glyphs are created once and kept for the lifetime of the
         // context. Replacing NotifyIcon.Icon with an icon that was just disposed
@@ -129,7 +131,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         _pollTimer.Start();
 
-        _ = RefreshStatusAsync(announce: true);
+        _ = _refresh.RequestRefreshAsync(announce: true);
         _ = RefreshAutostartAsync();
     }
 
@@ -233,132 +235,35 @@ internal sealed class TrayApplicationContext : ApplicationContext
     }
 
     /// <summary>
-    /// Re-reads the adapter state and paints the menu from the coordinator's
-    /// state. The enumeration runs on a worker thread; the contact with the
-    /// controls happens on the UI thread through <see cref="PostUi"/>.
+    /// Paints an applied refresh. The refresh itself runs on a worker thread;
+    /// the contact with the controls happens on the UI thread through
+    /// <see cref="PostUi"/>, and the disposed guard keeps a late continuation
+    /// from touching controls that no longer exist.
     /// </summary>
-    /// <param name="announce">
-    /// True when the refresh is the visible result of something the user did -
-    /// starting the tool or switching. Only those write a snapshot line, so a
-    /// thirty second poll cannot turn the log into a list of identical entries.
-    /// </param>
-    private async Task RefreshStatusAsync(bool announce)
+    private void ApplySnapshot(StatusSnapshot snapshot)
     {
-        AdapterEnumeration? observation = null;
-
-        try
+        PostUi(() =>
         {
-            observation = await _catalog.EnumerateAsync().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            _log.LogError("catalog.failed", exception);
-        }
-
-        var state = _coordinator.State;
-        var enabledPhysical = 0;
-        var unknownIncluded = false;
-
-        if (observation is not null)
-        {
-            foreach (var adapter in observation.Snapshots)
+            if (!_disposed)
             {
-                if (!adapter.Classification.Include)
-                {
-                    continue;
-                }
-
-                if (adapter.EnabledState == AdapterEnabledState.Enabled)
-                {
-                    enabledPhysical++;
-                }
-                else if (adapter.EnabledState == AdapterEnabledState.Unknown)
-                {
-                    unknownIncluded = true;
-                }
+                ApplyState(snapshot.State, snapshot.EnabledPhysicalAdapters, snapshot.ObservationComplete);
             }
-
-            // The observation decides whether the journal still describes this
-            // machine: an adapter enabled from Device Manager, or a USB adapter
-            // that was unplugged, makes the record stale. Observe never changes
-            // an adapter, and an incomplete observation leaves the journal and
-            // the state alone. A rejected call (a switch holds the gate) leaves
-            // the state as the switch reported it.
-            try
-            {
-                state = _coordinator.Observe(observation).State;
-            }
-            catch (Exception exception)
-            {
-                _log.LogError("tray.reconcile_failed", exception);
-            }
-
-            if (announce)
-            {
-                _log.LogInfo(
-                    "catalog.snapshot",
-                    ("adapters", observation.Snapshots.Count),
-                    ("physical_enabled", enabledPhysical),
-                    ("observation", observation.Completeness.ToString()));
-            }
-        }
-
-        var trustworthyObservation = observation is not null && observation.IsComplete && !unknownIncluded;
-        PostUi(() => ApplyState(state, observation is null ? null : enabledPhysical, trustworthyObservation));
+        });
     }
 
-    private void OnPollTick(object? sender, EventArgs e) => RequestRefresh();
+    private void OnPollTick(object? sender, EventArgs e) => _ = _refresh.RequestRefreshAsync();
 
     private void OnNetworkAddressChanged(object? sender, EventArgs e)
     {
         // This arrives on a worker thread. It is a hint, not a state: it fires
         // for any address change and can fire several times for one adapter.
-        PostUi(RequestRefresh);
-    }
-
-    /// <summary>
-    /// Starts a refresh, or queues one behind the refresh already running.
-    /// </summary>
-    private void RequestRefresh()
-    {
-        if (_disposed || _switching)
+        PostUi(() =>
         {
-            // A switch repaints when it finishes. Refreshing in the middle would
-            // paint the state the switch is about to change.
-            return;
-        }
-
-        if (_refreshing)
-        {
-            _refreshQueued = true;
-            return;
-        }
-
-        _ = RefreshLoopAsync();
-    }
-
-    private async Task RefreshLoopAsync()
-    {
-        _refreshing = true;
-
-        try
-        {
-            do
+            if (!_disposed)
             {
-                _refreshQueued = false;
-                await RefreshStatusAsync(announce: false).ConfigureAwait(true);
+                _ = _refresh.RequestRefreshAsync();
             }
-            while (_refreshQueued && !_switching && !_disposed);
-        }
-        catch (Exception exception)
-        {
-            // A refresh is background work. It must not reach the message loop.
-            _log.LogError("tray.refresh_failed", exception);
-        }
-        finally
-        {
-            _refreshing = false;
-        }
+        });
     }
 
     /// <summary>
@@ -384,9 +289,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _painted = key;
 
-        switch (state)
+        switch (TrayStatusDisplay.Decide(state, observationComplete))
         {
-            case ToggleState.Disconnected:
+            case TrayDisplayKind.Disconnected:
                 SetIcon(TrayIconState.Disconnected);
                 _statusItem.Text = Strings.StatusDisconnected;
                 _icon.Text = Strings.TooltipDisconnected;
@@ -394,8 +299,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _toggleItem.Enabled = !_switching;
                 break;
 
-            case ToggleState.Disconnecting:
-            case ToggleState.Reconnecting:
+            case TrayDisplayKind.BusyDisconnecting:
+            case TrayDisplayKind.BusyReconnecting:
                 SetIcon(TrayIconState.Busy);
                 _statusItem.Text = state == ToggleState.Disconnecting
                     ? Strings.StatusDisconnecting
@@ -404,7 +309,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _toggleItem.Enabled = false;
                 break;
 
-            case ToggleState.Faulted:
+            case TrayDisplayKind.Faulted:
                 SetIcon(TrayIconState.Faulted);
                 _statusItem.Text = Strings.StatusFaulted;
                 _icon.Text = Strings.TooltipFaulted;
@@ -412,24 +317,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _toggleItem.Enabled = !_switching;
                 break;
 
-            default:
-                if (!observationComplete)
-                {
-                    SetIcon(TrayIconState.Faulted);
-                    _statusItem.Text = Strings.StatusQueryFailed;
-                    _icon.Text = Strings.TooltipQueryFailed;
-                }
-                else
-                {
-                    SetIcon(TrayIconState.Connected);
-                    _statusItem.Text = enabledPhysical is null
-                        ? Strings.StatusConnectedUnknown
-                        : Strings.StatusConnected(enabledPhysical.Value);
-                    _icon.Text = enabledPhysical is null
-                        ? Strings.TooltipConnectedUnknown
-                        : Strings.TooltipConnected(enabledPhysical.Value);
-                }
+            case TrayDisplayKind.QueryFailed:
+                SetIcon(TrayIconState.Faulted);
+                _statusItem.Text = Strings.StatusQueryFailed;
+                _icon.Text = Strings.TooltipQueryFailed;
+                _toggleItem.Text = Strings.MenuDisconnect;
+                _toggleItem.Enabled = !_switching;
+                break;
 
+            default:
+                SetIcon(TrayIconState.Connected);
+                _statusItem.Text = enabledPhysical is null
+                    ? Strings.StatusConnectedUnknown
+                    : Strings.StatusConnected(enabledPhysical.Value);
+                _icon.Text = enabledPhysical is null
+                    ? Strings.TooltipConnectedUnknown
+                    : Strings.TooltipConnected(enabledPhysical.Value);
                 _toggleItem.Text = Strings.MenuDisconnect;
                 _toggleItem.Enabled = !_switching;
                 break;
@@ -469,6 +372,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         _switching = true;
+
+        // Freeze refreshes and invalidate one already in flight: a snapshot
+        // enumerated before the switch finished must not repaint the menu or
+        // reconcile the journal the switch is about to write.
+        _refresh.Pause();
 
         try
         {
@@ -520,6 +428,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _switching = false;
             UpdateExitItem();
+            _refresh.Resume();
         }
 
         // Repaint after the dialog closes. ApplyState enables the menu item from
@@ -527,7 +436,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // command greyed out for the rest of the session.
         try
         {
-            await RefreshStatusAsync(announce: true).ConfigureAwait(true);
+            await _refresh.RefreshNowAsync(announce: true).ConfigureAwait(true);
         }
         catch (Exception exception)
         {
@@ -544,6 +453,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </summary>
     private void PostUi(Action action)
     {
+        if (_disposed)
+        {
+            // A continuation that lands after the context was disposed must
+            // not touch the controls it used to own.
+            return;
+        }
+
         if (_uiContext is null || ReferenceEquals(SynchronizationContext.Current, _uiContext))
         {
             action();
@@ -614,6 +530,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             _disposed = true;
+            _refresh.Dispose();
 
             Application.Idle -= OnFirstIdle;
             NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;

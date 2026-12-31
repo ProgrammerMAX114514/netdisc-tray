@@ -2,6 +2,7 @@
 
 using System.Net.NetworkInformation;
 using NetDisc.Core.Adapters;
+using NetDisc.Core.Logging;
 using DeviceReadResult = NetDisc.Core.Adapters.WindowsAdapterCatalog.DeviceReadResult;
 using DeviceRow = NetDisc.Core.Adapters.WindowsAdapterCatalog.DeviceRow;
 using InterfaceRow = NetDisc.Core.Adapters.WindowsAdapterCatalog.InterfaceRow;
@@ -217,6 +218,177 @@ public sealed class WindowsAdapterCatalogTests
         var snapshot = Assert.Single(enumeration.Snapshots);
         Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
     }
+
+    [Fact]
+    public void WmiEnumerationOptionsCarryATimeout()
+    {
+        var options = WindowsAdapterCatalog.CreateEnumerationOptions();
+
+        Assert.Equal(TimeSpan.FromSeconds(5), options.Timeout);
+        Assert.False(options.ReturnImmediately);
+    }
+
+    [Fact]
+    public void TimedOutWmiReadIsAnIncompleteObservationNotASuccess()
+    {
+        var log = new RecordingLog();
+
+        var enumeration = WindowsAdapterCatalog.Enumerate(
+            () => [Row()],
+            () => new DeviceReadResult(
+                new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase),
+                new System.Management.ManagementException("Timed out")),
+            log);
+
+        Assert.Equal(AdapterEnumerationCompleteness.InterfacesOnly, enumeration.Completeness);
+        Assert.Equal(nameof(System.Management.ManagementException), enumeration.Error);
+        var snapshot = Assert.Single(enumeration.Snapshots);
+        Assert.Equal(AdapterEnabledState.Unknown, snapshot.EnabledState);
+        Assert.True(log.Contains("catalog.wmi_failed"));
+    }
+
+    [Fact]
+    public async Task EnumerateAsyncRunsOffTheCallingThread()
+    {
+        using var release = new ManualResetEventSlim(false);
+        using var started = new ManualResetEventSlim(false);
+        var callerThread = Environment.CurrentManagedThreadId;
+        var workerThread = callerThread;
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: true),
+        };
+
+        var task = WindowsAdapterCatalog.EnumerateAsync(
+            () =>
+            {
+                workerThread = Environment.CurrentManagedThreadId;
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+                return [Row()];
+            },
+            () => new DeviceReadResult(devices, Error: null),
+            log: null,
+            interfaceFailureAlert: null,
+            deviceFailureAlert: null,
+            CancellationToken.None).AsTask();
+
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+        Assert.False(task.IsCompleted);
+        Assert.NotEqual(callerThread, workerThread);
+
+        release.Set();
+
+        var enumeration = await task;
+
+        Assert.True(enumeration.IsComplete);
+    }
+
+    [Fact]
+    public async Task EnumerateAsyncHonorsACancelledTokenBeforeAReadStarts()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var read = false;
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await WindowsAdapterCatalog.EnumerateAsync(
+                () =>
+                {
+                    read = true;
+                    return [Row()];
+                },
+                () => new DeviceReadResult(devices, Error: null),
+                log: null,
+                interfaceFailureAlert: null,
+                deviceFailureAlert: null,
+                cancellation.Token));
+
+        Assert.False(read);
+    }
+
+    [Fact]
+    public async Task EnumerateAsyncPropagatesCancellationBetweenTheTwoViews()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var devicesRead = false;
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await WindowsAdapterCatalog.EnumerateAsync(
+                () =>
+                {
+                    cancellation.Cancel();
+                    return [Row()];
+                },
+                () =>
+                {
+                    devicesRead = true;
+                    return new DeviceReadResult(devices, Error: null);
+                },
+                log: null,
+                interfaceFailureAlert: null,
+                deviceFailureAlert: null,
+                cancellation.Token));
+
+        Assert.False(devicesRead);
+    }
+
+    [Fact]
+    public void FailureWarningsAreThrottledAndResetByASuccessfulRead()
+    {
+        var time = new ManualTimeProvider();
+        var log = new RecordingLog();
+        var alert = new AlertThrottle(WindowsAdapterCatalog.AlertInterval, time);
+        var empty = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase);
+        Func<DeviceReadResult> failing = () => new(empty, new InvalidOperationException("wmi down"));
+        Func<DeviceReadResult> healthy = () => new(empty, Error: null);
+
+        WindowsAdapterCatalog.Enumerate(() => [Row()], failing, log, null, alert, CancellationToken.None);
+        WindowsAdapterCatalog.Enumerate(() => [Row()], failing, log, null, alert, CancellationToken.None);
+        Assert.Equal(1, Count(log, "catalog.wmi_failed"));
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        WindowsAdapterCatalog.Enumerate(() => [Row()], failing, log, null, alert, CancellationToken.None);
+        Assert.Equal(2, Count(log, "catalog.wmi_failed"));
+
+        WindowsAdapterCatalog.Enumerate(() => [Row()], healthy, log, null, alert, CancellationToken.None);
+        WindowsAdapterCatalog.Enumerate(() => [Row()], failing, log, null, alert, CancellationToken.None);
+        Assert.Equal(3, Count(log, "catalog.wmi_failed"));
+    }
+
+    [Fact]
+    public void InterfaceFailureWarningsAreThrottledToo()
+    {
+        var time = new ManualTimeProvider();
+        var log = new RecordingLog();
+        var alert = new AlertThrottle(WindowsAdapterCatalog.AlertInterval, time);
+        var devices = new Dictionary<string, DeviceRow>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeviceKey] = Device(netEnabled: true),
+        };
+
+        WindowsAdapterCatalog.Enumerate(
+            () => throw new InvalidOperationException("stack busy"),
+            () => new DeviceReadResult(devices, Error: null),
+            log,
+            alert,
+            deviceFailureAlert: null,
+            CancellationToken.None);
+        WindowsAdapterCatalog.Enumerate(
+            () => throw new InvalidOperationException("stack busy"),
+            () => new DeviceReadResult(devices, Error: null),
+            log,
+            alert,
+            deviceFailureAlert: null,
+            CancellationToken.None);
+
+        Assert.Equal(1, Count(log, "catalog.interfaces_failed"));
+    }
+
+    private static int Count(RecordingLog log, string eventName) =>
+        log.Events.Count(name => string.Equals(name, eventName, StringComparison.Ordinal));
 
     private static InterfaceRow Row() =>
         new(InterfaceId, "Ethernet", "Realtek PCIe 2.5GbE Family Controller", NetworkInterfaceType.Ethernet, HasMacAddress: true);

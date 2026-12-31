@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,7 +44,7 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DefaultObservationTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan DefaultObservationInterval = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan DefaultObservationInterval = TimeSpan.FromMilliseconds(500);
 
     private readonly IProcessRunner _runner;
     private readonly IAdapterCatalog _catalog;
@@ -305,10 +306,14 @@ public sealed class NetshAdapterSwitcher : IAdapterSwitcher
     private async Task<WaitOutcome> WaitForStateAsync(SwitchTarget target, bool enabled, CancellationToken cancellationToken)
     {
         var desired = enabled ? AdapterEnabledState.Enabled : AdapterEnabledState.Disabled;
-        var deadline = DateTime.UtcNow + _observationTimeout;
+
+        // A monotonic clock: a wall-clock adjustment during the wait must not
+        // end it early or extend it, and each enumeration is bounded by the
+        // catalog's own timeout.
+        var elapsed = Stopwatch.StartNew();
         var outcome = WaitOutcome.TimedOut;
 
-        while (DateTime.UtcNow < deadline)
+        while (elapsed.Elapsed < _observationTimeout)
         {
             var observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
 
