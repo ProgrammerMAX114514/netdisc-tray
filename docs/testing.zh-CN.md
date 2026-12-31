@@ -21,7 +21,7 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 ## 用例顺序
 
-TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-25 会让 WMI 设备视图不可用，只能在一次性虚拟机或允许停止 WMI 服务的机器上执行；它并非只读，服务停止期间可能影响其他工具。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。
+TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-25 会让 WMI 设备视图不可用，只能在一次性虚拟机或允许停止 WMI 服务的机器上执行；它并非只读，服务停止期间可能影响其他工具。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。TC-26、TC-29 与 TC-30 会改动状态文件或目录安全设置，并非只读；只能在一次性虚拟机或可还原快照上执行。
 
 ## 用例
 
@@ -38,7 +38,7 @@ TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线
 - 退出码 `0`，不弹提权提示，不弹 UAC。
 - 计划里每块入选网卡标 `keep`，每块被排除的标 `skip` 并给出理由；`plan` 行末尾带 `observation=complete`。
 - `Get-NetAdapter` 前后输出完全一致。
-- `%LOCALAPPDATA%\NetDiscTray` 下没有新增或改动的文件。
+- `%PROGRAMDATA%\NetDiscTray` 下没有新增或改动的文件。
 
 记录：计划里的网卡名称，以及数量是否与机器上物理网卡的数量一致。
 
@@ -49,13 +49,13 @@ TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线
 1. 执行 `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`。
 2. 若在 TC-05 之后仍有构建产物，再执行一次。
 
-预期：退出码 `0`，不弹提示，输出说明状态日志是否存在、内容是什么，并附带 `observation=complete` 或 `observation=incomplete`。日志不存在不算错误。
+预期：退出码 `0`，不弹提示，输出说明状态日志是否存在、内容是什么，并附带 `observation=complete` 或 `observation=incomplete`。日志不存在不算错误。受保护数据目录特意给 Users 读取与执行权限，因此无需提权即可运行该检查；自检不创建、不改名、不删除任何文件。
 
 ### TC-03 全新配置下启动
 
 步骤：
 
-1. 若存在 `%LOCALAPPDATA%\NetDiscTray\state.json`，先删除。
+1. 若存在 `%PROGRAMDATA%\NetDiscTray\state.json`，先删除。
 2. 运行发布出的可执行文件，同意提权提示。
 3. 把鼠标悬停在托盘图标上，然后右键。
 
@@ -92,7 +92,7 @@ TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线
 - 提示文字为 `NetDisc: disconnected`。
 - Windows 显示无网络；浏览器请求失败。
 - 日志中每块网卡各有一条 `adapter.switched`，随后是 `toggle.disconnected`（带 `adapters=<N>`），再是 `tray.toggle state=Disconnected outcome=Completed`。
-- `%LOCALAPPDATA%\NetDiscTray\state.json` 存在，内容包含 `version=1`、`mode=0`、`updated_utc`，以及每块网卡一条记录，字段为 `pnp_device_id`、`interface_id`、`connection_name`、`was_enabled=true`。
+- `%PROGRAMDATA%\NetDiscTray\state.json` 存在，内容包含 `version=1`、`mode=0`、`updated_utc`，以及每块网卡一条记录，字段为 `pnp_device_id`、`interface_id`、`connection_name`、`was_enabled=true`。
 - 不出现错误对话框。
 
 记录：`adapters=` 的确切数字，以及消失的网卡名称。
@@ -178,7 +178,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 1. 按 TC-05 断网，或者先启动一次程序让目录被创建。
 2. 停止程序。
-3. 往 `%LOCALAPPDATA%\NetDiscTray\state.json` 里写入一段不是 JSON 的纯文本。
+3. 往 `%PROGRAMDATA%\NetDiscTray\state.json` 里写入一段不是 JSON 的纯文本。
 4. 启动程序。
 
 预期：
@@ -189,7 +189,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 ### TC-12 日志里没有个人数据
 
-步骤：在 TC-05 与 TC-07 之后，打开 `%LOCALAPPDATA%\NetDiscTray\logs` 下最新的文件。
+步骤：在 TC-05 与 TC-07 之后，打开 `%PROGRAMDATA%\NetDiscTray\logs` 下最新的文件。
 
 预期：只有时间戳与事件名，加上每个事件携带的字段：网卡数量、连接名、请求的状态、结果、退出码与细节字符串。分类理由出现在诊断报告里，不在日志里。没有 MAC 地址、SSID、IP 地址、主机名或用户名。
 
@@ -228,7 +228,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 1. 按 TC-05 断网。
 2. 从菜单退出程序。
-3. 删除 `%LOCALAPPDATA%\NetDiscTray\state.json`。
+3. 删除 `%PROGRAMDATA%\NetDiscTray\state.json`。
 4. 重新启动程序，选择 `Reconnect`。
 
 预期：
@@ -389,7 +389,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 预期：
 
 - 第 2 步：日志出现 `autostart.enabled task=NetDiscTray` 与
-  `tray.autostart enabled=true outcome=Completed`；`%LOCALAPPDATA%\NetDiscTray` 下
+  `tray.autostart enabled=true outcome=Completed`；`%PROGRAMDATA%\NetDiscTray` 下
   不留 `autostart-task.xml` 或任何任务定义文件。
 - 第 3 步：登录触发器启用，主体 `UserId` 是 SID（`S-1-5-...`），`RunLevel` 为
   `HighestAvailable`、`LogonType` 为 `InteractiveToken`、`ExecutionTimeLimit`
@@ -432,7 +432,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 1. 在机器已连接且没有状态日志时启动托盘。在提权终端停止 WMI 服务，例如 `Stop-Service Winmgmt -Force`，或用其他方式让 `Win32_NetworkAdapter` 查询失败。
 2. 等待最多 30 秒让轮询刷新，然后查看托盘图标与菜单。运行自检的 `--status` 与 `--plan`。
 3. 恢复 WMI（`Start-Service Winmgmt`），等待下一次轮询，托盘回到绿色已连接显示。
-4. 点击 `Disconnect`，确认网卡已禁用且 `%LOCALAPPDATA%\NetDiscTray\state.json` 存在。保持托盘运行。
+4. 点击 `Disconnect`，确认网卡已禁用且 `%PROGRAMDATA%\NetDiscTray\state.json` 存在。保持托盘运行。
 5. 再次停止 WMI 服务。
 6. 等待最多 30 秒让轮询刷新，然后查看托盘图标、菜单与自检的 `--status` / `--plan`。
 7. WMI 仍不可用时，在托盘点击 `Reconnect`。
@@ -449,6 +449,70 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 第 9 步：WMI 恢复后日志被恢复（启动对账日志出现 `toggle.recovered_on_start` 与 `app.recovery`，或 `Reconnect` 日志出现 `toggle.reconnected`），状态日志被删除，网卡重新启用。
 
 记录：第 2 步与第 6 步的托盘状态文字与图标、自检输出的确切行、`--force-enable-all` 的退出码、每一步之后状态日志是否仍在，以及网卡何时恢复。
+
+### TC-26 被篡改、空条目与旧状态日志被安全隔离或迁移
+
+仅在一次性虚拟机或可还原快照上执行。该用例会修改 `%PROGRAMDATA%\NetDiscTray` 与
+`%LOCALAPPDATA%\NetDiscTray` 下的状态文件。
+
+步骤：
+
+1. 在全新快照上以管理员身份启动一次托盘后退出。保存一份由 TC-05 产生的有效状态日志副本，供第 3 步使用。
+2. 用不是 JSON 的纯文本覆盖 `%PROGRAMDATA%\NetDiscTray\state.json`，启动托盘；再用 `entries: []` 和一条 `interface_id` 为 `{}` 的记录分别重复。每次尝试后退出托盘。
+3. 停止托盘，删除 `%PROGRAMDATA%\NetDiscTray\state.json`，把保存的有效日志复制到 `%LOCALAPPDATA%\NetDiscTray\state.json`，启动托盘。
+4. 停止托盘，删除受保护状态日志，把不是 JSON 的纯文本写入 `%LOCALAPPDATA%\NetDiscTray\state.json`，启动托盘。
+5. 检查 `%LOCALAPPDATA%\NetDiscTray\logs` 与 `%PROGRAMDATA%\NetDiscTray`。
+
+预期：
+
+- 第 2 步：托盘不崩溃地启动，显示与机器状态相符的已连接或已恢复状态；每个非法文件都在受保护目录改名为 `state.json.corrupt-<时间戳>`；日志出现 `state.quarantined`，带 `reason=invalid_json`（或 `empty_entries`、`invalid_entry`）；隔离过程不触碰任何网卡。
+- 第 3 步：`%PROGRAMDATA%\NetDiscTray\state.json` 含相同记录并可回读为 `journal=loaded`；旧文件消失；受保护目录下出现备份 `legacy\state.json.<时间戳>.bak` 与对应 `.sha256` 文件，`.sha256` 中的 SHA-256 与备份及原始副本都一致；日志有 `state.legacy_migrated` 与 `entries=` 计数。随后按常规执行启动恢复。
+- 第 4 步：非法旧文件在旧目录改名为 `%LOCALAPPDATA%\NetDiscTray\state.json.legacy-invalid-<时间戳>`；不会由它创建受保护 `state.json`；日志出现 `state.legacy_invalid` 与 `reason=invalid_json`；托盘以已连接状态启动，不触碰任何网卡。
+- 第 5 步：旧日志仍留在 `%LOCALAPPDATA%\NetDiscTray\logs`，不会被复制到 `%PROGRAMDATA%\NetDiscTray`。
+
+记录：每个隔离文件的名字与原因、备份校验和是否匹配、迁移日志行，以及每次启动后的托盘状态。
+
+### TC-29 受保护数据目录校验与预置/放宽目录被拒绝
+
+仅在一次性虚拟机或可还原快照上执行；该用例会改动目录所有者、DACL 与联接。除特别说明外使用提权终端。
+
+步骤：
+
+1. 在全新快照上确认 `%PROGRAMDATA%\NetDiscTray` 不存在。以管理员身份启动托盘后退出。
+2. 执行 `Get-Acl "%PROGRAMDATA%\NetDiscTray" | Format-List Owner, Sddl` 与 `icacls "%PROGRAMDATA%\NetDiscTray"`；对 `logs` 子目录重复。
+3. 在不提权的终端运行 `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`。
+4. 若托盘在运行先退出；把 `%PROGRAMDATA%\NetDiscTray` 改名为 `%PROGRAMDATA%\NetDiscTray.good`，创建普通目录 `C:\Temp\decoy`，并用 `mklink /J "%PROGRAMDATA%\NetDiscTray" C:\Temp\decoy` 创建联接。启动托盘。随后删除联接并恢复原目录。
+5. 用默认所有者/ACL 创建 `%PROGRAMDATA%\NetDiscTray`（例如从不提权终端创建，或执行 `icacls "%PROGRAMDATA%\NetDiscTray" /grant *S-1-5-32-545:(OI)(CI)M`），然后启动托盘。之后还原快照。
+
+预期：
+
+- 第 2 步：两个目录都存在；所有者为 `BUILTIN\Administrators` 或 `NT AUTHORITY\SYSTEM`；SDDL 含受保护 DACL（`D:P`），仅 SYSTEM 与 Administrators 完全控制、Users 读取与执行（`0x1200a9`），并带标签 `S:(ML;OICI;NW;;;HI)`；不存在额外允许或拒绝规则。
+- 第 3 步：退出码 `0`，不弹提权提示；输出行读取状态日志并带 `observation=`；受保护目录内没有文件改动。
+- 第 4 步：弹出错误对话框说明数据目录不安全，并给出 `reparse_point`；进程退出码 `2`；`C:\Temp\decoy` 未被改动；不写日志或状态日志；不会在 `%LOCALAPPDATA%\NetDiscTray` 下生成回退目录。
+- 第 5 步：拒绝启动并给出失败的所有者或 ACL 检查项（`owner_not_protected`、`dacl_rights`、`dacl_rule_count` 等）；不接管目录、不修复其 ACL，进程退出码 `2`。
+
+记录：各目录的所有者与 SDDL、自检输出、每个否定用例的错误细节与退出码，并确认目录与诱饵目录未被改动。
+
+### TC-30 驱动更新后分类器排除的网卡仍被恢复
+
+仅在一次性虚拟机或可还原快照上执行。使用提权终端。
+
+步骤：
+
+1. 启动托盘，点击 `Disconnect`，确认状态日志记录了网卡。退出托盘。
+2. 在不改变网卡 PnP 设备 ID 的前提下，修改其驱动描述，使实时分类表现在排除它（例如使用描述中含 `Virtual` 等虚拟网卡标记的测试驱动）。记录 PnP 设备 ID 是否保持不变。
+3. 启动托盘，让启动对账执行。
+4. 保持托盘运行重复第 1-2 步，然后点击 `Reconnect`（而不是重启）。
+5. 若驱动更换同时改变了 PnP 设备 ID，再重复一次并观察拒绝路径。
+
+预期：
+
+- 第 3 步：即使分类器现在排除该网卡，启动恢复仍启用状态日志记录的网卡；状态日志被删除；日志出现 `toggle.recovered_on_start` 与 `adapter.switched`；托盘显示已连接。
+- 第 4 步：`Reconnect` 行为相同；日志出现 `toggle.reconnected`；状态日志被删除；托盘显示已连接。
+- 切换日志行报告实时快照的连接名，而不是状态日志中保存的名字；`netsh` 命令使用该实时名字，回退使用实时 PnP ID。
+- 第 5 步（PnP 改变）：恢复拒绝并进入 `Faulted`、`detail=pnp_mismatch`，日志出现 `toggle.restore_pnp_mismatch`，保留状态日志，不启用不匹配的设备。
+
+记录：网卡是否恢复、日志行（含 `adapter.command` 的连接名）、状态日志是否仍在，以及 PnP 改变用例的结果。
 
 ## 托盘不可用时如何恢复
 

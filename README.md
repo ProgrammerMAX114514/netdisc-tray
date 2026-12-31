@@ -47,6 +47,7 @@ same request through the same path.
 | Explicit reset: `--force-enable-all` | implemented, not yet verified on hardware |
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
 | About dialog with the build version and GitHub link | implemented, not yet verified on hardware |
+| Protected ProgramData state/log directory and one-time legacy journal import | implemented, not yet verified on hardware |
 | Release workflow with a VirusTotal gate | implemented; `0.1.0-beta` published (prerelease) |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
@@ -60,7 +61,15 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   adapter is touched; if a disable fails, adapters already changed are restored
   and the journal is dropped unless every target is read back as enabled.
 - **Recovers what it disabled.** Reconnect and startup reconciliation enable only
-  the adapters the journal records. With no journal, nothing is touched.
+  the adapters the journal records. With no journal, nothing is touched. Recovery
+  does not re-classify an adapter and uses the live connection name and PnP id;
+  a PnP mismatch fails closed and keeps the journal.
+- **Protects its state and logs.** `%ProgramData%\NetDiscTray` and its `logs`
+  directory are owned by SYSTEM or Administrators, writable only by them, readable
+  and executable by Users, and carry a High integrity no-write-up label. A
+  pre-created junction, wrong owner or relaxed ACL stops startup instead of being
+  taken over. An old journal under `%LOCALAPPDATA%\NetDiscTray` is imported once
+  after validation and backed up under the protected directory.
 - **Reaches a disabled device.** An enable that `netsh` rejects falls back to
   `pnputil /enable-device`, verified through WMI `NetEnabled` like any switch.
 - **Refuses to disconnect inside a Remote Desktop session.** Nothing is changed
@@ -90,7 +99,8 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   version and a clickable link to the GitHub repository. Local builds from a
   working tree with uncommitted changes append `-dirty` to the version.
 - **Keeps a log without personal data.** Timestamps, event names, adapter names
-  and counts; no MAC address, SSID, IP address, host name or user name.
+  and counts; no MAC address, SSID, IP address, host name or user name. Logs
+  live under `%ProgramData%\NetDiscTray\logs`.
 - **Diagnostics never change state.** The selftest is read-only and safe on a CI
   runner.
 

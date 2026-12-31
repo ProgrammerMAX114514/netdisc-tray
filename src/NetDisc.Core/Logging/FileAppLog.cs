@@ -4,6 +4,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using NetDisc.Core.Storage;
 
 namespace NetDisc.Core.Logging;
 
@@ -173,7 +174,17 @@ public sealed class FileAppLog : IAppLog, IDisposable
             CloseWriter();
         }
 
+        if (PathSafety.HasReparsePointInPath(_directory) || PathSafety.HasReparsePointInPath(path))
+        {
+            throw new IOException("The log path contains a reparse point.");
+        }
+
         Directory.CreateDirectory(_directory);
+
+        if (PathSafety.HasReparsePointInPath(path))
+        {
+            throw new IOException("The log path contains a reparse point.");
+        }
 
         var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
         _bytesWritten = stream.Length;
@@ -201,7 +212,14 @@ public sealed class FileAppLog : IAppLog, IDisposable
                 return;
             }
 
-            File.Move(path, Path.ChangeExtension(path, ArchiveSuffix), overwrite: true);
+            var archive = Path.ChangeExtension(path, ArchiveSuffix);
+
+            if (PathSafety.HasReparsePointInPath(path) || PathSafety.HasReparsePointInPath(archive))
+            {
+                return;
+            }
+
+            File.Move(path, archive, overwrite: true);
         }
         catch (IOException)
         {
@@ -242,7 +260,7 @@ public sealed class FileAppLog : IAppLog, IDisposable
 
             foreach (var path in Directory.EnumerateFiles(_directory, FilePrefix + "*"))
             {
-                if (File.GetLastWriteTimeUtc(path) < threshold)
+                if (File.GetLastWriteTimeUtc(path) < threshold && !PathSafety.HasReparsePointInPath(path))
                 {
                     File.Delete(path);
                 }

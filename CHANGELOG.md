@@ -27,6 +27,18 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ### Security
 
+- State and logs moved from `%LOCALAPPDATA%\NetDiscTray` to
+  `%ProgramData%\NetDiscTray`. The root and `logs` directories must be real
+  directories owned by SYSTEM or Administrators with a protected DACL (SYSTEM
+  and Administrators full control, Users read/execute) and a High integrity
+  no-write-up label; a pre-created directory, junction, wrong owner or looser
+  ACL refuses startup instead of being taken over. A valid legacy journal is
+  validated, imported, backed up under `legacy\` with a SHA-256 file and only
+  then removed; an invalid legacy file is quarantined and not imported. Recovery
+  still does not re-classify adapters, uses the live snapshot connection name and
+  PnP id, and rejects a journal/live PnP mismatch with `pnp_mismatch`. Journal
+  temporary files use random names, and journal and log paths reject reparse
+  points.
 - The state journal is validated strictly before use: at most 1 MiB and 1024
   entries, required fields, non-blank identifiers and a PnP device id without
   control characters and at most 512 characters. `StateJournal.Read` quarantines

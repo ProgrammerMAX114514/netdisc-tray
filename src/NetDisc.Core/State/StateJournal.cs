@@ -6,6 +6,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetDisc.Core.Logging;
+using NetDisc.Core.Storage;
 
 namespace NetDisc.Core.State;
 
@@ -101,6 +102,16 @@ public sealed class StateJournal
 
     private JournalReadResult Load(bool quarantine, bool logFailures)
     {
+        if (PathSafety.HasReparsePointInPath(_path))
+        {
+            if (logFailures)
+            {
+                _log.LogWarning("state.reparse_point");
+            }
+
+            return new JournalReadResult(JournalStatus.Unreadable, null, "reparse_point");
+        }
+
         if (!File.Exists(_path))
         {
             return new JournalReadResult(JournalStatus.Missing, null);
@@ -355,21 +366,43 @@ public sealed class StateJournal
     {
         ArgumentNullException.ThrowIfNull(document);
 
+        if (PathSafety.HasReparsePointInPath(_path))
+        {
+            throw new IOException("The journal path contains a reparse point.");
+        }
+
         var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
 
-        var temporary = _path + ".tmp";
-
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        if (PathSafety.HasReparsePointInPath(_path))
         {
-            JsonSerializer.Serialize(stream, document, SerializerOptions);
-            stream.Flush(flushToDisk: true);
+            throw new IOException("The journal path contains a reparse point.");
         }
 
-        File.Move(temporary, _path, overwrite: true);
+        var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, document, SerializerOptions);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (PathSafety.HasReparsePointInPath(_path))
+            {
+                throw new IOException("The journal path contains a reparse point.");
+            }
+
+            File.Move(temporary, _path, overwrite: true);
+        }
+        finally
+        {
+            TryDeleteTemporary(temporary);
+        }
     }
 
     /// <summary>Removes the journal. A failure is harmless: the next start reconciles again.</summary>
@@ -377,7 +410,29 @@ public sealed class StateJournal
     {
         try
         {
+            if (PathSafety.HasReparsePointInPath(_path))
+            {
+                return;
+            }
+
             File.Delete(_path);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static void TryDeleteTemporary(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
         }
         catch (IOException)
         {

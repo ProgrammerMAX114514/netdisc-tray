@@ -952,7 +952,7 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
-    public async Task StartupRecoveryKeepsTheJournalWhenTheSwitcherMissesTheTargetInAnIncompleteObservation()
+    public async Task StartupRecoveryDoesNotAskTheSwitcherWhenObservationIsIncomplete()
     {
         using var directory = new TemporaryDirectory();
         var log = new RecordingLog();
@@ -972,8 +972,11 @@ public sealed class ToggleCoordinatorTests
 
         Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
         Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("observation_incomplete", result.Detail);
+        Assert.Empty(switcher.Calls);
         Assert.True(journal.Exists);
-        Assert.True(log.Contains("toggle.enable_missing"));
+        Assert.True(log.Contains("toggle.observation_incomplete"));
+        Assert.False(log.Contains("toggle.enable_missing"));
     }
 
     [Fact]
@@ -1167,6 +1170,202 @@ public sealed class ToggleCoordinatorTests
         Assert.Equal(ToggleState.Faulted, result.State);
         Assert.Equal("observation_incomplete", result.Detail);
         Assert.True(journal.Exists);
+    }
+
+    [Fact]
+    public async Task ReconnectEnablesAJournalRecordedAdapterTheClassifierNowExcludes()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+
+        // A driver update can add a virtual-description marker after the
+        // journal was written. Recovery must not re-classify and skip it.
+        adapter.Classification = AdapterClassification.Exclude(ExclusionReason.VirtualDescription);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.False(journal.Exists);
+        var call = Assert.Single(switcher.Calls);
+        Assert.Equal("Ethernet", call.ConnectionName);
+        Assert.True(call.Enabled);
+    }
+
+    [Fact]
+    public async Task StartupRecoveryEnablesAJournalRecordedAdapterTheClassifierNowExcludes()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        WriteJournal(journal, adapter);
+        adapter.Classification = AdapterClassification.Exclude(ExclusionReason.VirtualDescription);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.RecoverOnStartupAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.False(journal.Exists);
+        Assert.Single(switcher.Calls);
+    }
+
+    [Fact]
+    public async Task ReconnectRejectsAJournalEntryWhosePnpDeviceIdChanged()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-06T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(@"PCI\VEN_STALE", adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("pnp_mismatch", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.restore_pnp_mismatch"));
+    }
+
+    [Fact]
+    public async Task StartupRecoveryRejectsAJournalEntryWhosePnpDeviceIdChanged()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-06T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(@"PCI\VEN_STALE", adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.RecoverOnStartupAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("pnp_mismatch", result.Detail);
+        Assert.False(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.restore_pnp_mismatch"));
+    }
+
+    [Fact]
+    public async Task ReconnectUsesLiveConnectionNameAndPnpFromTheSnapshot()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-06T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(null, adapter.InterfaceId, "Old connection name", WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ReconnectAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.True(adapter.Enabled);
+        Assert.False(journal.Exists);
+        var call = Assert.Single(switcher.Calls);
+        Assert.Equal("Ethernet", call.ConnectionName);
+        Assert.True(call.Enabled);
+    }
+
+    [Fact]
+    public async Task ObserveKeepsTheJournalWhenAPnpDeviceIdMismatches()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: false);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-06T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(@"PCI\VEN_STALE", adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+        var observation = await catalog.EnumerateAsync();
+
+        var result = coordinator.Observe(observation);
+
+        Assert.Equal(ToggleOutcome.NothingToDo, result.Outcome);
+        Assert.Equal("pnp_mismatch", result.Detail);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.restore_pnp_mismatch"));
+        Assert.False(log.Contains("toggle.observed_restored"));
+    }
+
+    [Fact]
+    public async Task ForceEnableAllRejectsAJournalEntryWhosePnpDeviceIdChanged()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        journal.Write(
+            StateDocument.CreateDisconnected(
+                "2026-12-06T00:00:00.000Z",
+                new[]
+                {
+                    new JournalEntry(@"PCI\VEN_STALE", adapter.InterfaceId, adapter.ConnectionName, WasEnabled: true),
+                }));
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.ForceEnableAllAsync();
+
+        Assert.Equal(ToggleOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(ToggleState.Faulted, result.State);
+        Assert.Equal("pnp_mismatch", result.Detail);
+        Assert.Empty(switcher.Calls);
+        Assert.True(journal.Exists);
+        Assert.True(log.Contains("toggle.verify_pnp_mismatch"));
     }
 
     private static void WriteJournal(StateJournal journal, MutableAdapter adapter) =>

@@ -88,7 +88,10 @@ public sealed class ToggleCoordinator : IDisposable
         AllEnabled,
         NotAllEnabled,
         Unknown,
+        Mismatch,
     }
+
+    private readonly record struct RestoreResolution(List<SwitchTarget>? Targets, ToggleResult? Failure);
 
     private enum EnableAllOutcome
     {
@@ -317,6 +320,16 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Connected, ToggleOutcome.NothingToDo, "no adapter to enable");
             }
 
+            var resolved = await ResolveRestoreTargetsAsync(read.Document, "reconnect", cancellationToken)
+                .ConfigureAwait(false);
+
+            if (resolved.Failure is not null)
+            {
+                return resolved.Failure;
+            }
+
+            targets = resolved.Targets!;
+
             var enabled = await EnableAllAsync(targets).ConfigureAwait(false);
 
             if (enabled != EnableAllOutcome.Succeeded)
@@ -338,7 +351,9 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(
                     ToggleState.Faulted,
                     ToggleOutcome.PartialFailure,
-                    verification == VerificationOutcome.Unknown ? "observation_incomplete" : "verify");
+                    verification == VerificationOutcome.Unknown
+                        ? "observation_incomplete"
+                        : verification == VerificationOutcome.Mismatch ? "pnp_mismatch" : "verify");
             }
 
             _journal.Clear();
@@ -448,6 +463,12 @@ public sealed class ToggleCoordinator : IDisposable
                     return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "observation_incomplete");
                 }
 
+                if (verification == VerificationOutcome.Mismatch)
+                {
+                    SetState(ToggleState.Faulted);
+                    return new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "pnp_mismatch");
+                }
+
                 if (verification == VerificationOutcome.NotAllEnabled)
                 {
                     _log.LogWarning("toggle.force_enable_recorded_still_disabled", ("adapters", recorded.Count));
@@ -532,6 +553,16 @@ public sealed class ToggleCoordinator : IDisposable
             SetState(ToggleState.Reconnecting);
             _log.LogWarning("toggle.recovering_on_start", ("adapters", targets.Count));
 
+            var resolved = await ResolveRestoreTargetsAsync(read.Document, "recover", cancellationToken)
+                .ConfigureAwait(false);
+
+            if (resolved.Failure is not null)
+            {
+                return resolved.Failure;
+            }
+
+            targets = resolved.Targets!;
+
             var enabled = await EnableAllAsync(targets).ConfigureAwait(false);
 
             if (enabled != EnableAllOutcome.Succeeded)
@@ -551,7 +582,9 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(
                     ToggleState.Faulted,
                     ToggleOutcome.PartialFailure,
-                    verification == VerificationOutcome.Unknown ? "observation_incomplete" : "recovery incomplete");
+                    verification == VerificationOutcome.Unknown
+                        ? "observation_incomplete"
+                        : verification == VerificationOutcome.Mismatch ? "pnp_mismatch" : "recovery incomplete");
             }
 
             _journal.Clear();
@@ -624,6 +657,14 @@ public sealed class ToggleCoordinator : IDisposable
             }
 
             NoteCompleteObservation();
+
+            var mismatch = FindPnpMismatch(observation.Snapshots, targets);
+
+            if (mismatch is not null)
+            {
+                _log.LogWarning("toggle.restore_pnp_mismatch", ("operation", "observe"), ("name", mismatch));
+                return new ToggleResult(current, ToggleOutcome.NothingToDo, "pnp_mismatch");
+            }
 
             var (stillDisabled, hasUnknown) = CountDisabled(observation.Snapshots, targets);
 
@@ -870,6 +911,14 @@ public sealed class ToggleCoordinator : IDisposable
 
         NoteCompleteObservation();
 
+        var mismatch = FindPnpMismatch(observation.Snapshots, targets);
+
+        if (mismatch is not null)
+        {
+            _log.LogWarning("toggle.verify_pnp_mismatch", ("name", mismatch));
+            return VerificationOutcome.Mismatch;
+        }
+
         var (disabled, hasUnknown) = CountDisabled(observation.Snapshots, targets);
 
         if (disabled > 0)
@@ -885,6 +934,144 @@ public sealed class ToggleCoordinator : IDisposable
 
         return VerificationOutcome.AllEnabled;
     }
+
+    private async Task<RestoreResolution> ResolveRestoreTargetsAsync(
+        StateDocument document,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        AdapterEnumeration observation;
+
+        try
+        {
+            observation = await _catalog.EnumerateAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _log.LogError("toggle.enumerate_failed", exception);
+            SetState(ToggleState.Faulted);
+            return new RestoreResolution(
+                null,
+                new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, exception.GetType().Name));
+        }
+
+        if (!observation.IsComplete)
+        {
+            LogObservationIncomplete(operation, observation);
+            SetState(ToggleState.Faulted);
+            return new RestoreResolution(
+                null,
+                new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "observation_incomplete"));
+        }
+
+        NoteCompleteObservation();
+
+        var targets = new List<SwitchTarget>();
+
+        foreach (var entry in document.Entries)
+        {
+            if (entry is null || !entry.WasEnabled)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.InterfaceId) || string.IsNullOrWhiteSpace(entry.ConnectionName))
+            {
+                continue;
+            }
+
+            var snapshot = FindJournalSnapshot(observation.Snapshots, entry);
+
+            if (snapshot is null)
+            {
+                // A complete observation no longer reports this adapter. It was
+                // unplugged or removed, so there is nothing to enable and the
+                // next start could not enable it either.
+                continue;
+            }
+
+            if (IsPnpMismatch(entry.PnpDeviceId, snapshot.Facts.PnpDeviceId))
+            {
+                _log.LogWarning(
+                    "toggle.restore_pnp_mismatch",
+                    ("operation", operation),
+                    ("name", snapshot.Facts.ConnectionName));
+                SetState(ToggleState.Faulted);
+                return new RestoreResolution(
+                    null,
+                    new ToggleResult(ToggleState.Faulted, ToggleOutcome.PartialFailure, "pnp_mismatch"));
+            }
+
+            // The journal is only the identity record. The command uses the
+            // live snapshot values, and recovery never re-classifies the
+            // adapter: an adapter the classifier now excludes is still restored.
+            targets.Add(SwitchTarget.From(snapshot));
+        }
+
+        return new RestoreResolution(targets, null);
+    }
+
+    private static AdapterSnapshot? FindJournalSnapshot(
+        IReadOnlyList<AdapterSnapshot> snapshots,
+        JournalEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.PnpDeviceId))
+        {
+            foreach (var snapshot in snapshots)
+            {
+                if (!string.IsNullOrWhiteSpace(snapshot.Facts.PnpDeviceId)
+                    && string.Equals(
+                        snapshot.Facts.PnpDeviceId,
+                        entry.PnpDeviceId,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return snapshot;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.InterfaceId))
+        {
+            foreach (var snapshot in snapshots)
+            {
+                if (!string.IsNullOrWhiteSpace(snapshot.Facts.InterfaceId)
+                    && string.Equals(
+                        NormalizeId(snapshot.Facts.InterfaceId),
+                        NormalizeId(entry.InterfaceId),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return snapshot;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? FindPnpMismatch(IReadOnlyList<AdapterSnapshot> snapshots, List<SwitchTarget> targets)
+    {
+        foreach (var target in targets)
+        {
+            if (string.IsNullOrWhiteSpace(target.PnpDeviceId))
+            {
+                continue;
+            }
+
+            var snapshot = Find(snapshots, target);
+
+            if (snapshot is not null && IsPnpMismatch(target.PnpDeviceId, snapshot.Facts.PnpDeviceId))
+            {
+                return snapshot.Facts.ConnectionName;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsPnpMismatch(string? left, string? right) =>
+        !string.IsNullOrWhiteSpace(left)
+        && !string.IsNullOrWhiteSpace(right)
+        && !string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnknownObservationDetail(string? detail) =>
         string.Equals(detail, NetshAdapterSwitcher.ObservationIncompleteDetail, StringComparison.Ordinal)

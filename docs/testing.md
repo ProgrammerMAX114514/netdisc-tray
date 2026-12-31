@@ -40,7 +40,9 @@ executable copied into Program Files. TC-25 makes the WMI device view
 unavailable and must run only on a disposable virtual machine or a machine where
 stopping WMI is acceptable; it is not read-only and can break other tools while
 the service is stopped. Run TC-05 only from a local console, or on a machine
-whose loss of connectivity you can tolerate.
+whose loss of connectivity you can tolerate. TC-26, TC-29 and TC-30 modify
+state files or directory security and are not read-only; run them only on a
+disposable virtual machine or a snapshot you can restore.
 
 ## Cases
 
@@ -59,7 +61,7 @@ Expected:
 - The plan lists every included adapter with `keep`, each excluded one with
   `skip` and a reason; the `plan` line ends with `observation=complete`.
 - `Get-NetAdapter` output is identical before and after.
-- No file appears or changes under `%LOCALAPPDATA%\NetDiscTray`.
+- No file appears or changes under `%PROGRAMDATA%\NetDiscTray`.
 
 Record: the adapter names in the plan, and whether the count matches the number
 of physical adapters the machine has.
@@ -73,13 +75,15 @@ Steps:
 
 Expected: exit code `0`, no prompt, and the output reports whether a state
 journal exists and what it contains, followed by `observation=complete` or
-`observation=incomplete`. A missing journal is not an error.
+`observation=incomplete`. A missing journal is not an error. The protected data
+folder grants Users read/execute specifically so this check works without
+elevation; no file is created, renamed or deleted by the selftest.
 
 ### TC-03 Launch from a fresh profile
 
 Steps:
 
-1. Delete `%LOCALAPPDATA%\NetDiscTray\state.json` if it exists.
+1. Delete `%PROGRAMDATA%\NetDiscTray\state.json` if it exists.
 2. Start the published executable. Accept the elevation prompt.
 3. Hover the tray icon, then right click it.
 
@@ -126,7 +130,7 @@ Expected:
 - The log contains `adapter.switched` for each adapter, then
   `toggle.disconnected` with `adapters=<N>`, then
   `tray.toggle state=Disconnected outcome=Completed`.
-- `%LOCALAPPDATA%\NetDiscTray\state.json` exists and contains `version=1`,
+- `%PROGRAMDATA%\NetDiscTray\state.json` exists and contains `version=1`,
   `mode=0`, `updated_utc`, and one entry per adapter with
   `pnp_device_id`, `interface_id`, `connection_name`, `was_enabled=true`.
 - No error dialog appears.
@@ -234,7 +238,7 @@ Steps:
    once.
 2. Stop the application.
 3. Write plain text that is not JSON into
-   `%LOCALAPPDATA%\NetDiscTray\state.json`.
+   `%PROGRAMDATA%\NetDiscTray\state.json`.
 4. Start the application.
 
 Expected:
@@ -245,7 +249,7 @@ Expected:
 
 ### TC-12 The log holds no personal data
 
-Steps: open the newest file in `%LOCALAPPDATA%\NetDiscTray\logs` after TC-05 and
+Steps: open the newest file in `%PROGRAMDATA%\NetDiscTray\logs` after TC-05 and
 TC-07.
 
 Expected: timestamps and event names, plus the fields each event carries:
@@ -297,7 +301,7 @@ Steps:
 
 1. Disconnect with TC-05.
 2. Exit the application from the menu.
-3. Delete `%LOCALAPPDATA%\NetDiscTray\state.json`.
+3. Delete `%PROGRAMDATA%\NetDiscTray\state.json`.
 4. Start the application again and choose `Reconnect`.
 
 Expected:
@@ -489,7 +493,7 @@ Expected:
 
 - Step 2: `autostart.enabled task=NetDiscTray` and
   `tray.autostart enabled=true outcome=Completed`; no `autostart-task.xml` or
-  other task definition file exists under `%LOCALAPPDATA%\NetDiscTray`.
+  other task definition file exists under `%PROGRAMDATA%\NetDiscTray`.
 - Step 3: the logon trigger is enabled, principal `UserId` is the SID
   (`S-1-5-...`), `RunLevel` is `HighestAvailable`, `LogonType` is
   `InteractiveToken`, `ExecutionTimeLimit` is `PT0S`, `MultipleInstances` is
@@ -546,7 +550,7 @@ Steps:
 3. Restore WMI (`Start-Service Winmgmt`) and wait for the next poll; the tray
    returns to the green connected display.
 4. Click `Disconnect`, and confirm the adapter is disabled and
-   `%LOCALAPPDATA%\NetDiscTray\state.json` exists. Leave the tray running.
+   `%PROGRAMDATA%\NetDiscTray\state.json` exists. Leave the tray running.
 5. Stop the WMI service again.
 6. Wait up to 30 seconds for the poll to refresh, then inspect the tray icon,
    menu and selftest `--status` / `--plan`.
@@ -590,6 +594,130 @@ Expected:
 Record: the tray status text and icon in steps 2 and 6, the exact selftest
 lines, the `--force-enable-all` exit code, whether the journal survived each
 step, and when the adapter came back.
+
+### TC-26 Tampered, empty and legacy journals are quarantined or migrated safely
+
+Run only on a disposable virtual machine or a snapshot you can restore. This case
+modifies state files under `%PROGRAMDATA%\NetDiscTray` and
+`%LOCALAPPDATA%\NetDiscTray`.
+
+Steps:
+
+1. On a fresh snapshot start the tray once (elevated), then exit it. Save a copy
+   of a valid journal produced by TC-05 for step 3.
+2. Overwrite `%PROGRAMDATA%\NetDiscTray\state.json` with plain text that is not
+   JSON, then start the tray. Repeat with `entries: []` and with an entry whose
+   `interface_id` is `{}`. Exit the tray after each attempt.
+3. Stop the tray, remove `%PROGRAMDATA%\NetDiscTray\state.json`, copy the saved
+   valid journal to `%LOCALAPPDATA%\NetDiscTray\state.json`, and start the tray.
+4. Stop the tray, remove the protected journal, write plain text that is not JSON
+   to `%LOCALAPPDATA%\NetDiscTray\state.json`, and start the tray.
+5. Inspect `%LOCALAPPDATA%\NetDiscTray\logs` and `%PROGRAMDATA%\NetDiscTray`.
+
+Expected:
+
+- Step 2: the tray starts without crashing and shows the connected or recovered
+  state appropriate to the machine; each invalid file is renamed to
+  `state.json.corrupt-<timestamp>` in the protected directory; the log contains
+  `state.quarantined` with `reason=invalid_json` (or `empty_entries`,
+  `invalid_entry`) and no adapter is touched by quarantine.
+- Step 3: `%PROGRAMDATA%\NetDiscTray\state.json` contains the same entries and
+  is read back as `journal=loaded`; the old file is gone; a backup
+  `legacy\state.json.<timestamp>.bak` and its `.sha256` file exist under the
+  protected directory, and the SHA-256 in the `.sha256` file matches both the
+  backup and the copied original; the log has `state.legacy_migrated` with an
+  `entries=` count. Startup recovery then runs as usual.
+- Step 4: the invalid legacy file is renamed
+  `%LOCALAPPDATA%\NetDiscTray\state.json.legacy-invalid-<timestamp>` in the old
+  directory; no protected `state.json` is created from it; the log has
+  `state.legacy_invalid` with `reason=invalid_json`; the tray starts connected and
+  touches no adapter.
+- Step 5: old log files stay under `%LOCALAPPDATA%\NetDiscTray\logs` and are not
+  copied to `%PROGRAMDATA%\NetDiscTray`.
+
+Record: each quarantine file name and reason, whether the backup checksum
+matched, the migration log line, and the tray state after each start.
+
+### TC-29 Protected data folder is verified and a pre-created or relaxed folder is refused
+
+Run only on a disposable virtual machine or a snapshot you can restore; this case
+changes directory ownership, DACLs and junctions. Use an elevated prompt unless a
+step says otherwise.
+
+Steps:
+
+1. On a fresh snapshot, confirm `%PROGRAMDATA%\NetDiscTray` does not exist. Start
+   the tray elevated, then exit it.
+2. Run `Get-Acl "%PROGRAMDATA%\NetDiscTray" | Format-List Owner, Sddl` and
+   `icacls "%PROGRAMDATA%\NetDiscTray"`; repeat for the `logs` subdirectory.
+3. From a non-elevated prompt run
+   `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`.
+4. Stop the tray if it is running, rename `%PROGRAMDATA%\NetDiscTray` to
+   `%PROGRAMDATA%\NetDiscTray.good`, create a normal directory `C:\Temp\decoy`
+   and a junction with
+   `mklink /J "%PROGRAMDATA%\NetDiscTray" C:\Temp\decoy`. Start the tray.
+   Remove the junction afterwards and restore the good directory.
+5. Create `%PROGRAMDATA%\NetDiscTray` with the default owner/ACL (for example from
+   an unelevated shell or by running
+   `icacls "%PROGRAMDATA%\NetDiscTray" /grant *S-1-5-32-545:(OI)(CI)M`), then start
+   the tray. Restore the snapshot afterwards.
+
+Expected:
+
+- Step 2: both directories exist; owner is `BUILTIN\Administrators` or
+  `NT AUTHORITY\SYSTEM`; the SDDL has a protected DACL (`D:P`) with only SYSTEM
+  and Administrators full control and Users read/execute (`0x1200a9`), and the
+  label `S:(ML;OICI;NW;;;HI)`; no extra allow or deny rule exists.
+- Step 3: exit code `0`, no elevation prompt, and the line reads the journal and
+  `observation=` state; no file in the protected folder changes.
+- Step 4: an error dialog reports that the data folder is not safe to use and
+  names `reparse_point`; the process exits with code `2`; `C:\Temp\decoy` is
+  untouched; no log or journal is written; no fallback directory appears under
+  `%LOCALAPPDATA%\NetDiscTray`.
+- Step 5: startup is refused with an error naming the failed owner or ACL check
+  (`owner_not_protected`, `dacl_rights`, `dacl_rule_count`, ...); the directory is
+  not taken over, its ACL is not repaired and the process exits with code `2`.
+
+Record: the owner and SDDL strings, selftest output, the error detail and exit
+code for each negative case, and confirmation that the directory and decoy were
+unchanged.
+
+### TC-30 Recovery restores an adapter the classifier now excludes
+
+Run only on a disposable virtual machine or a snapshot you can restore. Use an
+elevated prompt.
+
+Steps:
+
+1. Start the tray, click `Disconnect`, and confirm the journal records the
+   adapter. Exit the tray.
+2. Without changing the adapter's PnP device id, change its driver description so
+   that the live classification table now excludes it (for example a test driver
+   whose description contains a virtual-adapter marker such as `Virtual`). Note
+   whether the PnP device id stayed the same.
+3. Start the tray and let startup reconciliation run.
+4. Repeat steps 1-2 with the tray left running, then click `Reconnect` instead of
+   restarting.
+5. If the driver change also changed the PnP device id, repeat once and observe
+   the refusal path.
+
+Expected:
+
+- Step 3: startup recovery still enables the adapter recorded in the journal even
+  though the classifier now excludes it; the journal is removed; the log shows
+  `toggle.recovered_on_start` and `adapter.switched`; the tray shows connected.
+- Step 4: `Reconnect` behaves the same way; the log shows `toggle.reconnected`;
+  the journal is removed; the tray shows connected.
+- The switch log line reports the live connection name from the snapshot, not the
+  name stored in the journal; the `netsh` command uses that live name and the live
+  PnP id is used by the fallback.
+- Step 5 (PnP changed): recovery refuses with `Faulted` and `detail=pnp_mismatch`,
+  logs `toggle.restore_pnp_mismatch`, leaves the journal in place and does not
+  enable the mismatched device.
+
+Record: whether the adapter came back, the log lines (including the connection
+name in `adapter.command`), journal presence, and the result of the PnP-change
+case.
 
 ## Recovering without the tray
 
