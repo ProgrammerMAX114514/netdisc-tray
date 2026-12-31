@@ -183,8 +183,16 @@ failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍
 ```
 
 不存 MAC、SSID、IP、主机名与用户名。写入是原子的：同目录 `.tmp` 文件先写、
-`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。无法解析、或 `version` 不是当前值的
-文件会被改名为 `state.json.corrupt-<时间戳>`，以免每次启动都被同一份文件阻断。
+`Flush(flushToDisk)` 刷盘、再重命名覆盖目标。
+
+读取会在使用前严格校验文档：合法 JSON、不超过 1 MiB、`version` 为 1、`mode` 为
+`disconnected`、`updated_utc` 非空白、条目数 1 到 1024。每条条目要求 `interface_id`
+非空白且去掉花括号归一化后仍非空、`connection_name` 非空白、`pnp_device_id` 为
+null 或长度不超过 512 且无控制字符的字符串、`was_enabled` 为布尔值。
+`StateJournal.Read` 会把校验失败的文件改名为 `state.json.corrupt-<时间戳>`，以免
+每次启动都被同一份文件阻断；打开时的 I/O 错误则保持文件原位。`StateJournal.Inspect`
+执行同样的校验，但不创建、不写日志、不改名、不删除任何东西，自检的 `--status` 与
+`--plan` 使用的就是它。
 
 恢复策略为 fail-open。设备禁用状态会被操作系统跨重启保留，因此一个没有运行的
 工具不能把机器留在离线状态：启动时把日志中 `was_enabled` 为 true 的网卡重新启用，

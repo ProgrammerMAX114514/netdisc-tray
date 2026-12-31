@@ -18,14 +18,15 @@ public enum JournalStatus
     /// <summary>A valid document was read.</summary>
     Loaded,
 
-    /// <summary>A file exists but cannot be used. It has been moved aside.</summary>
+    /// <summary>A file exists but cannot be used.</summary>
     Unreadable,
 }
 
 /// <summary>Outcome of a journal read.</summary>
 /// <param name="Status">What was found.</param>
 /// <param name="Document">The document when <paramref name="Status"/> is <see cref="JournalStatus.Loaded"/>.</param>
-public readonly record struct JournalReadResult(JournalStatus Status, StateDocument? Document);
+/// <param name="Reason">Validation failure token, or the exception type name for an I/O failure.</param>
+public readonly record struct JournalReadResult(JournalStatus Status, StateDocument? Document, string? Reason = null);
 
 /// <summary>
 /// Persists the write-ahead journal that records which adapters the tool is
@@ -44,9 +45,25 @@ public readonly record struct JournalReadResult(JournalStatus Status, StateDocum
 /// change, so a file that exists but does not parse indicates a crash before the
 /// switch, not a half-finished switch.
 /// </para>
+/// <para>
+/// <see cref="Read"/> validates the document against the schema before using it
+/// and moves an invalid file aside so the next start is not blocked by it.
+/// <see cref="Inspect"/> applies the same validation with side-effect freedom:
+/// it never creates, logs, renames or deletes anything, which is what read-only
+/// diagnostics use.
+/// </para>
 /// </remarks>
 public sealed class StateJournal
 {
+    /// <summary>Largest journal file accepted for reading, in bytes.</summary>
+    internal const int MaxDocumentBytes = 1024 * 1024;
+
+    /// <summary>Largest number of entries accepted in a journal document.</summary>
+    internal const int MaxEntries = 1024;
+
+    /// <summary>Largest PnP device id accepted in a journal entry, in characters.</summary>
+    internal const int MaxPnpDeviceIdLength = 512;
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         WriteIndented = true,
@@ -70,10 +87,19 @@ public sealed class StateJournal
     public bool Exists => File.Exists(_path);
 
     /// <summary>
-    /// Reads the journal. An unreadable file is moved aside so that the next
-    /// start is not blocked by the same file again.
+    /// Reads the journal. An invalid file is moved aside so that the next start
+    /// is not blocked by the same file again.
     /// </summary>
-    public JournalReadResult Read()
+    public JournalReadResult Read() => Load(quarantine: true, logFailures: true);
+
+    /// <summary>
+    /// Validates the journal without changing anything: no directory or log is
+    /// created, no file is renamed or deleted, and no log line is written. Used
+    /// by read-only diagnostics.
+    /// </summary>
+    public JournalReadResult Inspect() => Load(quarantine: false, logFailures: false);
+
+    private JournalReadResult Load(bool quarantine, bool logFailures)
     {
         if (!File.Exists(_path))
         {
@@ -82,50 +108,241 @@ public sealed class StateJournal
 
         try
         {
-            // The stream is closed before any decision is acted on. Quarantine
-            // renames the file, and a rename fails while this handle is open, so
-            // a document that is read but then rejected would be quarantined on
-            // the next start instead of this one.
-            StateDocument? document;
+            // Read at most MaxDocumentBytes + 1 bytes. Length is checked before
+            // allocating or reading so an oversized file costs one metadata
+            // call; the bounded read also covers a file that grows after that
+            // check. The handle is closed before any quarantine so the rename
+            // in Quarantine can succeed.
+            byte[] buffer;
+            var total = 0;
+            var oversized = false;
 
             using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                document = JsonSerializer.Deserialize<StateDocument>(stream, SerializerOptions);
+                if (stream.Length > MaxDocumentBytes)
+                {
+                    buffer = Array.Empty<byte>();
+                    oversized = true;
+                }
+                else
+                {
+                    buffer = new byte[MaxDocumentBytes + 1];
+
+                    while (total < buffer.Length)
+                    {
+                        var read = stream.Read(buffer, total, buffer.Length - total);
+                        if (read == 0)
+                        {
+                            break;
+                        }
+
+                        total += read;
+                    }
+
+                    if (total > MaxDocumentBytes)
+                    {
+                        oversized = true;
+                    }
+                }
             }
 
-            if (document is null)
+            if (oversized)
             {
-                return Quarantine("empty_document");
+                return Invalid("oversized", quarantine);
             }
 
-            if (document.Version != StateDocument.CurrentVersion)
+            using var document = JsonDocument.Parse(new ReadOnlyMemory<byte>(buffer, 0, total));
+            if (!TryBuild(document.RootElement, out var state, out var reason))
             {
-                return Quarantine("unsupported_version");
+                return Invalid(reason, quarantine);
             }
 
-            if (document.Entries is null)
-            {
-                return Quarantine("missing_entries");
-            }
-
-            return new JournalReadResult(JournalStatus.Loaded, document);
+            return new JournalReadResult(JournalStatus.Loaded, state);
+        }
+        catch (FileNotFoundException)
+        {
+            return new JournalReadResult(JournalStatus.Missing, null);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new JournalReadResult(JournalStatus.Missing, null);
         }
         catch (JsonException)
         {
-            return Quarantine("invalid_json");
+            return Invalid("invalid_json", quarantine);
         }
         catch (IOException exception)
         {
-            return Unreadable(exception);
+            return IoFailure(exception, logFailures);
         }
         catch (UnauthorizedAccessException exception)
         {
-            return Unreadable(exception);
+            return IoFailure(exception, logFailures);
         }
-        catch (NotSupportedException)
+    }
+
+    private static bool TryBuild(JsonElement root, out StateDocument? document, out string reason)
+    {
+        document = null;
+
+        if (root.ValueKind != JsonValueKind.Object)
         {
-            return Quarantine("unsupported_document");
+            reason = "invalid_document";
+            return false;
         }
+
+        if (!root.TryGetProperty("version", out var versionElement)
+            || versionElement.ValueKind != JsonValueKind.Number
+            || !versionElement.TryGetInt32(out var version)
+            || version != StateDocument.CurrentVersion)
+        {
+            reason = "unsupported_version";
+            return false;
+        }
+
+        if (!root.TryGetProperty("mode", out var modeElement)
+            || modeElement.ValueKind != JsonValueKind.String
+            || !string.Equals(modeElement.GetString(), "disconnected", StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "invalid_mode";
+            return false;
+        }
+
+        if (!root.TryGetProperty("updated_utc", out var updatedElement)
+            || updatedElement.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(updatedElement.GetString()))
+        {
+            reason = "invalid_updated_utc";
+            return false;
+        }
+
+        if (!root.TryGetProperty("entries", out var entriesElement)
+            || entriesElement.ValueKind != JsonValueKind.Array)
+        {
+            reason = "missing_entries";
+            return false;
+        }
+
+        var count = entriesElement.GetArrayLength();
+
+        if (count == 0)
+        {
+            reason = "empty_entries";
+            return false;
+        }
+
+        if (count > MaxEntries)
+        {
+            reason = "too_many_entries";
+            return false;
+        }
+
+        var entries = new List<JournalEntry>(count);
+
+        foreach (var item in entriesElement.EnumerateArray())
+        {
+            if (!TryBuildEntry(item, out var entry))
+            {
+                reason = "invalid_entry";
+                return false;
+            }
+
+            entries.Add(entry!);
+        }
+
+        document = new StateDocument(
+            StateDocument.CurrentVersion,
+            JournalMode.Disconnected,
+            updatedElement.GetString()!,
+            entries);
+        reason = "ok";
+        return true;
+    }
+
+    private static bool TryBuildEntry(JsonElement element, out JournalEntry? entry)
+    {
+        entry = null;
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (!element.TryGetProperty("interface_id", out var idElement)
+            || idElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var interfaceId = idElement.GetString();
+
+        if (string.IsNullOrWhiteSpace(interfaceId)
+            || string.IsNullOrWhiteSpace(interfaceId.Trim().Trim('{', '}')))
+        {
+            return false;
+        }
+
+        if (!element.TryGetProperty("connection_name", out var nameElement)
+            || nameElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var connectionName = nameElement.GetString();
+
+        if (string.IsNullOrWhiteSpace(connectionName))
+        {
+            return false;
+        }
+
+        if (!element.TryGetProperty("pnp_device_id", out var pnpElement))
+        {
+            return false;
+        }
+
+        string? pnpDeviceId;
+
+        if (pnpElement.ValueKind == JsonValueKind.Null)
+        {
+            pnpDeviceId = null;
+        }
+        else if (pnpElement.ValueKind == JsonValueKind.String)
+        {
+            pnpDeviceId = pnpElement.GetString();
+
+            if (pnpDeviceId is not null
+                && (pnpDeviceId.Length > MaxPnpDeviceIdLength || ContainsControlCharacter(pnpDeviceId)))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+
+        if (!element.TryGetProperty("was_enabled", out var wasEnabledElement)
+            || (wasEnabledElement.ValueKind != JsonValueKind.True
+                && wasEnabledElement.ValueKind != JsonValueKind.False))
+        {
+            return false;
+        }
+
+        entry = new JournalEntry(pnpDeviceId, interfaceId, connectionName, wasEnabledElement.GetBoolean());
+        return true;
+    }
+
+    private static bool ContainsControlCharacter(string value)
+    {
+        foreach (var character in value)
+        {
+            if (char.IsControl(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -170,13 +387,25 @@ public sealed class StateJournal
         }
     }
 
-    private JournalReadResult Unreadable(Exception exception)
+    private JournalReadResult Invalid(string reason, bool quarantine) =>
+        quarantine
+            ? Quarantine(reason)
+            : new JournalReadResult(JournalStatus.Unreadable, null, reason);
+
+    private JournalReadResult IoFailure(Exception exception, bool logFailures)
     {
-        // The file exists but could not be opened. That is not evidence of a
-        // half-finished switch, so the document is left where it is and the
-        // caller is told to do nothing rather than to start enabling adapters.
-        _log.LogWarning("state.read_failed", ("reason", exception.GetType().Name));
-        return new JournalReadResult(JournalStatus.Unreadable, null);
+        var reason = exception.GetType().Name;
+
+        if (logFailures)
+        {
+            // The file exists but could not be opened. That is not evidence of
+            // a half-finished switch, so the document is left where it is and
+            // the caller is told to do nothing rather than to start enabling
+            // adapters.
+            _log.LogWarning("state.read_failed", ("reason", reason));
+        }
+
+        return new JournalReadResult(JournalStatus.Unreadable, null, reason);
     }
 
     private JournalReadResult Quarantine(string reason)
@@ -198,6 +427,6 @@ public sealed class StateJournal
             _log.LogError("state.quarantine_failed", exception, ("reason", reason));
         }
 
-        return new JournalReadResult(JournalStatus.Unreadable, null);
+        return new JournalReadResult(JournalStatus.Unreadable, null, reason);
     }
 }

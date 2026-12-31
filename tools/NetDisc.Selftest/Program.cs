@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using NetDisc.Core;
 using NetDisc.Core.Adapters;
 using NetDisc.Core.Diagnostics;
+using NetDisc.Core.Logging;
 using NetDisc.Core.State;
 
 var jsonPath = ReadOption(args, "--json");
@@ -99,42 +98,24 @@ static void WriteStatus(SelfTestReport report)
 
 static (string Status, List<JournalEntry> Restorable) ReadJournal()
 {
-    if (!File.Exists(AppPaths.StateFile))
-    {
-        return ("missing", new List<JournalEntry>());
-    }
+    // Inspect is the strict, side-effect-free read path: it validates the
+    // journal without creating, renaming, deleting or logging anything, so
+    // --status and --plan leave the state directory exactly as they found it.
+    var journal = new StateJournal(AppPaths.StateFile, SilentLog.Instance);
+    var result = journal.Inspect();
 
-    try
+    var status = result.Status switch
     {
-        var options = new JsonSerializerOptions
-        {
-            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        };
+        JournalStatus.Loaded => "loaded",
+        JournalStatus.Unreadable => "unreadable",
+        _ => "missing",
+    };
 
-        var text = File.ReadAllText(AppPaths.StateFile);
-        var document = JsonSerializer.Deserialize<StateDocument>(text, options);
+    var restorable = result.Status == JournalStatus.Loaded && result.Document is not null
+        ? result.Document.Entries.Where(entry => entry.WasEnabled).ToList()
+        : new List<JournalEntry>();
 
-        if (document is null
-            || document.Version != StateDocument.CurrentVersion
-            || document.Entries is null)
-        {
-            return ("unreadable", new List<JournalEntry>());
-        }
-
-        return ("loaded", document.Entries.Where(entry => entry.WasEnabled).ToList());
-    }
-    catch (JsonException)
-    {
-        return ("unreadable", new List<JournalEntry>());
-    }
-    catch (IOException)
-    {
-        return ("unreadable", new List<JournalEntry>());
-    }
-    catch (UnauthorizedAccessException)
-    {
-        return ("unreadable", new List<JournalEntry>());
-    }
+    return (status, restorable);
 }
 
 static bool HasFlag(string[] arguments, string name) =>
@@ -152,4 +133,21 @@ static string? ReadOption(string[] arguments, string name)
     }
 
     return null;
+}
+
+sealed class SilentLog : IAppLog
+{
+    public static SilentLog Instance { get; } = new();
+
+    public void LogInfo(string eventName, params (string Key, object? Value)[] fields)
+    {
+    }
+
+    public void LogWarning(string eventName, params (string Key, object? Value)[] fields)
+    {
+    }
+
+    public void LogError(string eventName, Exception? exception, params (string Key, object? Value)[] fields)
+    {
+    }
 }
