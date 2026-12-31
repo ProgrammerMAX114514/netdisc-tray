@@ -18,7 +18,12 @@ fallback for enables, rollback and startup reconciliation. The menu command and
 startup reconciliation call the same coordinator. A double click on the icon
 sends the same request. A refresh on address events and a thirty second poll
 reconcile the state against the device state through `Observe`, which never
-writes an adapter. Enablement is three-valued: an incomplete WMI observation or
+writes an adapter. Enumeration runs off the UI thread with a five second WMI
+timeout; each refresh carries a request sequence and the coordinator version,
+and a result superseded by a newer request or a switch is discarded without
+reconciling the journal or repainting the menu. Repeated failure,
+incomplete-observation and unknown-state warnings are rate-limited to one every
+five minutes. Enablement is three-valued: an incomplete WMI observation or
 an unknown state never counts as enabled or restored, keeps the journal, and
 makes switching and observation fail closed. `--force-enable-all` enables every
 disabled physical adapter and clears the journal once all are verified; the Exit

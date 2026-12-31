@@ -63,6 +63,12 @@ internal sealed class FakeCatalog : IAdapterCatalog
 
     public Exception? EnumerateError { get; set; }
 
+    /// <summary>
+    /// Optional asynchronous handler; when set it replaces the default read and
+    /// lets a test hold an enumeration open while other work runs.
+    /// </summary>
+    public Func<CancellationToken, ValueTask<AdapterEnumeration>>? Handler { get; set; }
+
     public MutableAdapter Add(string connectionName, bool enabled, string? pnpDeviceId = null)
     {
         var adapter = new MutableAdapter(connectionName, enabled, pnpDeviceId);
@@ -70,16 +76,9 @@ internal sealed class FakeCatalog : IAdapterCatalog
         return adapter;
     }
 
-    public ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
+    /// <summary>Builds the enumeration of the current adapter list.</summary>
+    public AdapterEnumeration Snapshot()
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        EnumerateCount++;
-
-        if (EnumerateError is not null)
-        {
-            throw EnumerateError;
-        }
-
         var snapshots = new List<AdapterSnapshot>(Adapters.Count);
 
         foreach (var adapter in Adapters)
@@ -87,7 +86,40 @@ internal sealed class FakeCatalog : IAdapterCatalog
             snapshots.Add(adapter.ToSnapshot());
         }
 
-        return ValueTask.FromResult(new AdapterEnumeration(snapshots, Completeness, EnumerationError));
+        return new AdapterEnumeration(snapshots, Completeness, EnumerationError);
+    }
+
+    public ValueTask<AdapterEnumeration> EnumerateAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        EnumerateCount++;
+
+        if (Handler is not null)
+        {
+            return Handler(cancellationToken);
+        }
+
+        if (EnumerateError is not null)
+        {
+            throw EnumerateError;
+        }
+
+        return ValueTask.FromResult(Snapshot());
+    }
+}
+
+/// <summary>A clock whose time advances only when the test advances it.</summary>
+internal sealed class ManualTimeProvider : TimeProvider
+{
+    private long _ticks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+    public void Advance(TimeSpan by)
+    {
+        Interlocked.Add(ref _ticks, by.Ticks);
     }
 }
 

@@ -215,19 +215,29 @@ The tray state is not only the result of the last request. Windows raises
 `NetworkChange.NetworkAddressChanged` for address changes, and the context also
 polls every thirty seconds as a backstop for what the event does not report: a
 driver reset that leaves the address alone, or an event that arrives before the
-device state has settled. Both entries call `RequestRefresh`, which refuses to
-run during a switch and coalesces a burst of address events into one enumeration.
+device state has settled. Both entries call `RequestRefreshAsync` on
+`StatusRefreshCoordinator`, which runs the enumeration off the UI thread and
+coalesces a burst of address events into one queued refresh. Every request carries
+an increasing sequence number, and a refresh captures `ToggleCoordinator.Version`
+before it enumerates. A result that returns after a newer request, after a switch
+started, while refreshes are paused for a switch or after the context was disposed
+is discarded: it neither calls `Observe` nor repaints the menu. The WMI query is
+bounded by a five second timeout, which surfaces as an incomplete observation.
 
-The refresh calls `ToggleCoordinator.Observe`, which is a reconcile and not a
-switch: it compares the journal against the observation and never writes an
-adapter. When a complete observation shows every recorded adapter is enabled
+The refresh calls `ToggleCoordinator.Observe(observation, version)`, which is a
+reconcile and not a switch: it compares the journal against the observation and
+never writes an adapter, and rejects a snapshot taken before a switch wrote the
+journal. When a complete observation shows every recorded adapter is enabled
 again or no longer present, the journal describes nothing, so it is dropped and
 the state returns to `Connected`. When at least one is still disabled the state
 is `Disconnected`. An incomplete observation, an unknown recorded state or a
 journal PnP id that differs from the live device leaves the journal and the
 state alone. `Faulted` is left alone: an earlier operation
 did not finish cleanly, and a poll cannot tell whether the machine is fine, so
-only an explicit request or the next start may clear it.
+only an explicit request or the next start may clear it. Repeated catalog
+failure, incomplete-observation and unknown-state warnings are written at most
+once every five minutes and reset when the condition clears, so the thirty
+second poll cannot flood the log.
 
 ## Protected state directory
 
@@ -346,12 +356,19 @@ because the click has to look registered even when `netsh` takes several seconds
 State is derived from the journal and the observed adapter state, never cached
 blindly.
 
-A refresh repaints only when the state, the adapter count or the busy flag
-changed, so the thirty second poll does not rewrite the same three controls.
+A refresh repaints only when the state, the adapter count, the busy flag or the
+observation quality changed, so the thirty second poll does not rewrite the same
+three controls. A connected state is painted only when the observation was
+complete and no included adapter had an unknown state; otherwise the tray shows
+the query-failed display through `TrayStatusDisplay`.
 
-Enumeration and switching run on worker threads. Results reach the controls
-through the Windows Forms synchronization context captured on the first idle
-callback, so no control is written from a worker.
+Enumeration runs on the thread pool (`WindowsAdapterCatalog`); switching runs on
+worker threads as well. The refresh coordinator pauses itself around a switch and
+then calls `RefreshNowAsync`, discards results whose request sequence or
+coordinator version is stale and refuses new requests after disposal. Results
+still reach the controls only through the Windows Forms synchronization context
+captured on the first idle callback, with a disposal guard on the way in, so no
+control is written from a worker.
 
 ## Build version and About
 

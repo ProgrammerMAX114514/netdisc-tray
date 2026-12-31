@@ -47,10 +47,11 @@ public sealed class ToggleCoordinator : IDisposable
     private readonly bool _allowRemoteSession;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
+    private readonly AlertThrottle _incompleteObservationAlert;
+    private readonly AlertThrottle _unknownStateAlert;
 
     private ToggleState _state = ToggleState.Connected;
-    private bool _incompleteObservationLogged;
-    private bool _unknownStateLogged;
+    private long _version;
 
     /// <summary>Creates a coordinator.</summary>
     /// <param name="catalog">Adapter source.</param>
@@ -67,13 +68,15 @@ public sealed class ToggleCoordinator : IDisposable
     /// disconnect refusal; reconnect, startup recovery and the forced enable
     /// are always allowed because they restore connectivity.
     /// </param>
+    /// <param name="timeProvider">Clock for the alert throttles; system clock by default.</param>
     public ToggleCoordinator(
         IAdapterCatalog catalog,
         IAdapterSwitcher switcher,
         StateJournal journal,
         IAppLog log,
         ISessionProbe? sessionProbe = null,
-        bool allowRemoteSession = false)
+        bool allowRemoteSession = false,
+        TimeProvider? timeProvider = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _switcher = switcher ?? throw new ArgumentNullException(nameof(switcher));
@@ -81,7 +84,14 @@ public sealed class ToggleCoordinator : IDisposable
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _sessionProbe = sessionProbe;
         _allowRemoteSession = allowRemoteSession;
+
+        var time = timeProvider ?? TimeProvider.System;
+        _incompleteObservationAlert = new AlertThrottle(AlertInterval, time);
+        _unknownStateAlert = new AlertThrottle(AlertInterval, time);
     }
+
+    /// <summary>Minimum spacing between two identical incomplete/unknown warnings.</summary>
+    internal static readonly TimeSpan AlertInterval = TimeSpan.FromMinutes(5);
 
     private enum VerificationOutcome
     {
@@ -111,6 +121,14 @@ public sealed class ToggleCoordinator : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Changes whenever a switch operation starts. A refresh captures this
+    /// before it enumerates and hands it back to
+    /// <see cref="Observe(AdapterEnumeration, long)"/>; a snapshot taken before
+    /// a switch is stale and must not reconcile the journal that switch wrote.
+    /// </summary>
+    public long Version => Interlocked.Read(ref _version);
 
     /// <inheritdoc />
     public void Dispose() => _gate.Dispose();
@@ -164,6 +182,8 @@ public sealed class ToggleCoordinator : IDisposable
                 SetState(ToggleState.Connected);
                 return new ToggleResult(ToggleState.Connected, ToggleOutcome.UnexpectedFailure, "state_unknown");
             }
+
+            _unknownStateAlert.Reset();
 
             var targets = SelectTargets(observation.Snapshots);
 
@@ -421,6 +441,8 @@ public sealed class ToggleCoordinator : IDisposable
                 return new ToggleResult(ToggleState.Faulted, ToggleOutcome.UnexpectedFailure, "state_unknown");
             }
 
+            _unknownStateAlert.Reset();
+
             var targets = new List<SwitchTarget>();
 
             foreach (var snapshot in observation.Snapshots)
@@ -618,6 +640,17 @@ public sealed class ToggleCoordinator : IDisposable
     /// </remarks>
     public ToggleResult Observe(AdapterEnumeration observation)
     {
+        return Observe(observation, Version);
+    }
+
+    /// <summary>
+    /// Reconciles against an observation only when no switch has started since
+    /// <paramref name="expectedVersion"/> was read. When the version moved, the
+    /// snapshot may predate the switch and the journal it wrote; the call is a
+    /// no-op and reports <c>stale</c> without reading or clearing the journal.
+    /// </summary>
+    public ToggleResult Observe(AdapterEnumeration observation, long expectedVersion)
+    {
         ArgumentNullException.ThrowIfNull(observation);
 
         if (!_gate.Wait(0))
@@ -627,6 +660,11 @@ public sealed class ToggleCoordinator : IDisposable
 
         try
         {
+            if (expectedVersion != Version)
+            {
+                return new ToggleResult(State, ToggleOutcome.NothingToDo, "stale");
+            }
+
             var current = State;
 
             if (current is ToggleState.Disconnecting or ToggleState.Reconnecting or ToggleState.Faulted)
@@ -673,6 +711,8 @@ public sealed class ToggleCoordinator : IDisposable
                 LogUnknownState("observe");
                 return new ToggleResult(current, ToggleOutcome.NothingToDo, "state_unknown");
             }
+
+            _unknownStateAlert.Reset();
 
             if (stillDisabled > 0)
             {
@@ -932,6 +972,7 @@ public sealed class ToggleCoordinator : IDisposable
             return VerificationOutcome.Unknown;
         }
 
+        _unknownStateAlert.Reset();
         return VerificationOutcome.AllEnabled;
     }
 
@@ -1124,12 +1165,11 @@ public sealed class ToggleCoordinator : IDisposable
 
     private void LogObservationIncomplete(string operation, AdapterEnumeration observation)
     {
-        if (_incompleteObservationLogged)
+        if (!_incompleteObservationAlert.TryEmit())
         {
             return;
         }
 
-        _incompleteObservationLogged = true;
         _log.LogWarning(
             "toggle.observation_incomplete",
             ("operation", operation),
@@ -1139,19 +1179,20 @@ public sealed class ToggleCoordinator : IDisposable
 
     private void LogUnknownState(string operation)
     {
-        if (_unknownStateLogged)
+        if (!_unknownStateAlert.TryEmit())
         {
             return;
         }
 
-        _unknownStateLogged = true;
         _log.LogWarning("toggle.state_unknown", ("operation", operation));
     }
 
     private void NoteCompleteObservation()
     {
-        _incompleteObservationLogged = false;
-        _unknownStateLogged = false;
+        // The incomplete-observation condition is cleared by any complete
+        // observation. Unknown adapter states are only known to be cleared by
+        // the call sites that checked them, so they reset their alert there.
+        _incompleteObservationAlert.Reset();
     }
 
     private bool RemoteSessionBlocksDisconnect() =>
@@ -1165,6 +1206,9 @@ public sealed class ToggleCoordinator : IDisposable
             return false;
         }
 
+        // Read by refreshes before they enumerate: a snapshot taken from here
+        // on belongs to the operation that is starting and cannot reconcile it.
+        Interlocked.Increment(ref _version);
         return true;
     }
 

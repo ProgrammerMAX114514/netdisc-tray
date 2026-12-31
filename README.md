@@ -82,9 +82,11 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   or restored, keeps the journal, fails switching/observation, and makes the tray
   show `Status: adapter query failed` instead of connected.
 - **Follows the machine.** Address events and a 30 s poll re-read the adapter
-  state; an adapter enabled outside the tool or unplugged drops the journal and
-  returns the icon to connected, but only once a complete observation confirms
-  it. The refresh never changes an adapter.
+  state on a worker thread; the WMI query times out after five seconds and a
+  superseded result is discarded instead of repainting the tray or reconciling
+  the journal. An adapter enabled outside the tool or unplugged drops the
+  journal and returns the icon to connected, but only once a complete
+  observation confirms it. The refresh never changes an adapter.
 - **Starts with Windows on request.** The menu's `Start with Windows` check box
   registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
   current user (named by SID, not by user name) with the highest privileges
