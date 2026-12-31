@@ -7,6 +7,19 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+### Changed
+
+- Adapter enumeration runs off the UI thread and the WMI query times out after
+  five seconds; a timeout is an incomplete observation. The post-command state
+  wait uses a monotonic clock with a 500 ms re-read interval.
+- Status refreshes carry a request sequence and the coordinator version. A
+  result superseded by a newer request, a switch, a pause or disposal is
+  discarded without reconciling the journal or repainting the tray; bursts of
+  address events coalesce into one queued refresh, and a switch pauses refreshes
+  until it finishes. Repeated catalog-failure, incomplete-observation and
+  unknown-state warnings are limited to one every five minutes and reset when
+  the condition clears.
+
 ### Fixed
 
 - Adapter enablement is three-valued (enabled, disabled, unknown) and each
