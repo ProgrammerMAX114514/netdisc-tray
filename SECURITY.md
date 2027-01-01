@@ -201,6 +201,9 @@ Intentional properties of the current code:
   whitespace, `=` and quotes with `_`, so field content cannot forge a field or
   a line. The log does not record a MAC address, SSID, IP address, host name or
   user name. Classification reasons appear in the diagnostic report, not the log.
+  Logging never throws for a runtime failure: a write that races with disposal is
+  skipped under the same lock, non-fatal write failures are swallowed, and a field
+  whose formatter throws is recorded as `<unformattable>` without losing the event.
 - A global mutex enforces one instance.
 - Binaries are unsigned today. Each release publishes `SHA256SUMS.txt` for the
   zip and is scanned on VirusTotal before the GitHub release is created; see

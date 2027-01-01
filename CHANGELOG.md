@@ -44,6 +44,13 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   state carries no detail. A disconnected state keeps its own display when the
   observation is incomplete; only a connected state shows the query-failed
   display.
+- `FileAppLog` checks and sets its disposed flag under the same lock as the
+  writer, so a write that overlaps with `Dispose` cannot reopen the log after it
+  was closed. Every write path catches non-fatal exceptions, including non-I/O
+  failures from path validation and a failing or disposed stream; a field value
+  whose `ToString` or `IFormattable.ToString` throws is recorded as
+  `<unformattable>` without losing the event or the other fields, and a null
+  field array is tolerated.
 
 ### Security
 
