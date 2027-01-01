@@ -114,8 +114,11 @@ public sealed class FileAppLog : IAppLog, IDisposable
 
         if (exception is not null)
         {
+            // Exception messages routinely embed absolute paths, and a path can
+            // contain the user name. Record the code-defined type name and the
+            // HRESULT only; the free-form message stays out of the log.
             builder.Append(" exception=").Append(Sanitize(exception.GetType().Name));
-            builder.Append(" message=").Append(Sanitize(exception.Message));
+            builder.Append(" hresult=0x").Append(exception.HResult.ToString("X8", CultureInfo.InvariantCulture));
         }
 
         return builder.ToString();
@@ -129,6 +132,13 @@ public sealed class FileAppLog : IAppLog, IDisposable
         _ => value.ToString() ?? "null",
     };
 
+    /// <summary>
+    /// Keeps a field value inside a single <c>key=value</c> token. Whitespace,
+    /// control and format characters (including CR, LF and TAB), <c>=</c> and
+    /// both quote characters become <c>_</c>, so field content can neither
+    /// forge another field nor start a new line. Non-ASCII letters in a
+    /// connection name are kept as they are.
+    /// </summary>
     private static string Sanitize(string? value)
     {
         if (string.IsNullOrEmpty(value))
@@ -139,16 +149,17 @@ public sealed class FileAppLog : IAppLog, IDisposable
         var builder = new StringBuilder(value.Length);
         foreach (var character in value)
         {
-            builder.Append(character switch
-            {
-                '\r' or '\n' => ' ',
-                ' ' => '_',
-                _ => character,
-            });
+            builder.Append(IsUnsafe(character) ? '_' : character);
         }
 
         return builder.ToString();
     }
+
+    private static bool IsUnsafe(char character) =>
+        char.IsControl(character)
+        || char.IsWhiteSpace(character)
+        || character is '=' or '"' or '\''
+        || CharUnicodeInfo.GetUnicodeCategory(character) == UnicodeCategory.Format;
 
     private void EnsureWriter()
     {

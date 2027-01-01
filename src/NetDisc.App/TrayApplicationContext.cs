@@ -32,6 +32,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// </summary>
     private const int PollIntervalMilliseconds = 30_000;
 
+    private const string LogFolderTarget = "log_folder";
+    private const string AboutLinkTarget = "about_link";
+
     private readonly IAppLog _log;
     private readonly ToggleCoordinator _coordinator;
     private readonly AutostartManager _autostart;
@@ -484,21 +487,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnOpenLogFolder(object? sender, EventArgs e)
     {
-        TryStartShell(AppPaths.LogDirectory);
+        TryStartShell(AppPaths.LogDirectory, LogFolderTarget);
     }
 
     private void OnAboutClick(object? sender, EventArgs e)
     {
-        using var form = new AboutForm(AppInfo.Version, TryStartShell);
+        using var form = new AboutForm(AppInfo.Version, target => TryStartShell(target, AboutLinkTarget));
         form.ShowDialog();
     }
 
     /// <summary>
     /// Opens a folder or URL through the shell. This is the only shell launch
     /// site in the application; everything it opens comes from a constant or
-    /// from <see cref="AppPaths"/>.
+    /// from <see cref="AppPaths"/>. A failure records the target kind, never
+    /// the target path.
     /// </summary>
-    private void TryStartShell(string target)
+    private void TryStartShell(string target, string targetKind)
     {
         try
         {
@@ -510,7 +514,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception exception)
         {
-            _log.LogError("shell.open_failed", exception, ("path", target));
+            _log.LogError("shell.open_failed", exception, ("target", targetKind));
         }
     }
 
