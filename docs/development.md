@@ -15,6 +15,7 @@ dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
 ```
 
@@ -58,7 +59,18 @@ report exists for its hash; a detection by an engine listed in
 suspicious verdict fails the job so no release is created. The JSON report is
 uploaded as the `virustotal-report` artifact and written to the job summary.
 The scan reads the repository secret `VT_API_KEY`; when the secret is missing
-the job fails closed. Locally the same check runs with the key in the
+the job fails closed. Before judging the verdict the script validates the
+response: `data.id` must equal the local SHA-256, `last_analysis_results` must
+be a non-empty object whose entries carry a known category, and
+`last_analysis_stats` may contain only known categories with non-negative
+integer counts equal to the per-engine totals. Detections (`malicious`,
+`suspicious`) require an allowlist entry matching both engine and category;
+`undetected`, `harmless`, `timeout`, `confirmed-timeout`, `failure` and
+`type-unsupported` are recorded but never block. An unknown category, an
+inconsistent statistic, a malformed response or an invalid allowlist fails
+closed. The Markdown summary escapes table separators and newlines, and the
+`Text hygiene` CI job also runs the standard-library tests in
+`tests/test_vt_scan.py`. Locally the same check runs with the key in the
 environment:
 
 ```

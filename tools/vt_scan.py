@@ -9,8 +9,8 @@ Environment:
   VT_API_KEY  VirusTotal API key; never printed or written to a report.
 
 Exit codes:
-  0  a report exists and every detection is covered by the allowlist
-  1  usage, configuration, allowlist or API failure
+  0  a valid report exists and every detection is covered by the allowlist
+  1  usage, configuration, allowlist, API or report validation failure
   2  at least one detection is not covered by the allowlist
   3  no report exists for the artifact and --upload was not given
 """
@@ -31,7 +31,16 @@ POLL_SECONDS = 20
 REQUEST_TIMEOUT_SECONDS = 60
 RETRYABLE_STATUS = (429, 500, 502, 503, 504)
 DETECTION_CATEGORIES = ("malicious", "suspicious")
-STAT_KEYS = ("malicious", "suspicious", "undetected", "harmless")
+NON_DETECTION_CATEGORIES = (
+    "undetected",
+    "harmless",
+    "timeout",
+    "confirmed-timeout",
+    "failure",
+    "type-unsupported",
+)
+KNOWN_CATEGORIES = DETECTION_CATEGORIES + NON_DETECTION_CATEGORIES
+STAT_KEYS = KNOWN_CATEGORIES
 
 
 def sha256_file(path):
@@ -137,6 +146,9 @@ def load_allowlist(path):
     except (OSError, ValueError) as error:
         raise RuntimeError("Cannot read allowlist {0}: {1}".format(path, error)) from error
 
+    if not isinstance(document, dict):
+        raise RuntimeError("Allowlist {0} is not a JSON object.".format(path))
+
     engines = document.get("engines")
     if not isinstance(engines, list):
         raise RuntimeError("Allowlist {0} has no 'engines' list.".format(path))
@@ -145,28 +157,136 @@ def load_allowlist(path):
     for index, entry in enumerate(engines):
         if not isinstance(entry, dict):
             raise RuntimeError("Allowlist entry {0} is not an object.".format(index))
+
         names = entry.get("names")
         categories = entry.get("categories")
         if not isinstance(names, list) or not names:
             raise RuntimeError("Allowlist entry {0} has no names.".format(index))
+        if not all(isinstance(name, str) and name.strip() for name in names):
+            raise RuntimeError("Allowlist entry {0} has an invalid name.".format(index))
         if not isinstance(categories, list) or not categories:
             raise RuntimeError("Allowlist entry {0} has no categories.".format(index))
-        unknown = [name for name in categories if name not in DETECTION_CATEGORIES]
+        if not all(isinstance(category, str) for category in categories):
+            raise RuntimeError("Allowlist entry {0} has an invalid category.".format(index))
+
+        normalized_categories = {category.strip().lower() for category in categories}
+        unknown = sorted(
+            category for category in normalized_categories if category not in DETECTION_CATEGORIES
+        )
         if unknown:
             raise RuntimeError(
                 "Allowlist entry {0} has unsupported categories: {1}".format(
-                    index, ", ".join(str(name) for name in unknown)
+                    index, ", ".join(unknown)
                 )
             )
+
+        engine = entry.get("engine", names[0].strip())
+        if not isinstance(engine, str) or not engine.strip():
+            raise RuntimeError("Allowlist entry {0} has an invalid engine.".format(index))
+
+        reason = entry.get("reason", "")
+        if not isinstance(reason, str):
+            raise RuntimeError("Allowlist entry {0} has an invalid reason.".format(index))
+
         entries.append(
             {
-                "engine": str(entry.get("engine", names[0])).strip(),
-                "names": {str(name).strip().lower() for name in names if str(name).strip()},
-                "categories": {str(name).strip().lower() for name in categories},
-                "reason": str(entry.get("reason", "")).strip(),
+                "engine": engine.strip(),
+                "names": {name.strip().lower() for name in names},
+                "categories": normalized_categories,
+                "reason": reason.strip(),
             }
         )
     return entries
+
+
+def validate_response(document, sha256):
+    """Validates a VirusTotal file report.
+
+    Returns (results, stats, invalid). ``invalid`` lists every structural
+    problem found; an empty list means the response is coherent: the report id
+    matches the local hash, every result entry has a known category, and the
+    per-category stats equal the per-engine counts.
+    """
+    invalid = []
+
+    if not isinstance(document, dict):
+        return {}, {}, ["response_not_object"]
+
+    data = document.get("data")
+    if not isinstance(data, dict):
+        return {}, {}, ["missing_data"]
+
+    reported_id = data.get("id")
+    if not isinstance(reported_id, str) or reported_id.strip().lower() != sha256.lower():
+        invalid.append("data_id_mismatch")
+
+    attributes = data.get("attributes")
+    if not isinstance(attributes, dict):
+        invalid.append("missing_attributes")
+        return {}, {}, invalid
+
+    raw_results = attributes.get("last_analysis_results")
+    raw_stats = attributes.get("last_analysis_stats")
+
+    if not isinstance(raw_results, dict) or not raw_results:
+        invalid.append("results_missing_or_empty")
+        raw_results = {}
+    if not isinstance(raw_stats, dict):
+        invalid.append("stats_not_object")
+        raw_stats = {}
+
+    results = {}
+    counts = {}
+
+    for engine in sorted(raw_results):
+        value = raw_results[engine]
+        if not isinstance(engine, str) or not engine.strip():
+            invalid.append("invalid_engine_name")
+            continue
+        if not isinstance(value, dict):
+            invalid.append("result_not_object:{0}".format(engine))
+            continue
+        raw_category = value.get("category")
+        if not isinstance(raw_category, str):
+            invalid.append("result_category_missing:{0}".format(engine))
+            continue
+        category = raw_category.strip().lower()
+        if category not in KNOWN_CATEGORIES:
+            invalid.append("unknown_category:{0}:{1}".format(engine, raw_category))
+            continue
+        result_text = value.get("result")
+        if result_text is not None and not isinstance(result_text, str):
+            invalid.append("result_text_not_string:{0}".format(engine))
+            continue
+        results[engine] = {
+            "category": category,
+            "result": result_text or "",
+        }
+        counts[category] = counts.get(category, 0) + 1
+
+    stats = {}
+    for key, value in raw_stats.items():
+        if not isinstance(key, str) or key not in KNOWN_CATEGORIES:
+            invalid.append("unknown_stats_key:{0}".format(key))
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            invalid.append("invalid_stats_value:{0}".format(key))
+            continue
+        stats[key] = value
+
+    # Every category present in either mapping is compared; a category missing
+    # from one side counts as zero there.
+    for category in sorted(set(stats) | set(counts)):
+        reported = stats.get(category, 0)
+        counted = counts.get(category, 0)
+        if reported != counted:
+            invalid.append(
+                "stats_mismatch:{0}:reported={1},counted={2}".format(
+                    category, reported, counted
+                )
+            )
+
+    return results, stats, invalid
 
 
 def evaluate(results, allowlist):
@@ -174,22 +294,21 @@ def evaluate(results, allowlist):
     unexpected = []
 
     for engine in sorted(results):
-        result = results[engine]
-        if not isinstance(result, dict):
-            continue
-        category = str(result.get("category", "")).strip().lower()
+        entry = results[engine]
+        category = entry["category"]
         if category not in DETECTION_CATEGORIES:
             continue
         detection = {
             "engine": engine,
             "category": category,
-            "result": str(result.get("result") or ""),
+            "result": entry.get("result") or "",
         }
         match = next(
             (
-                entry
-                for entry in allowlist
-                if engine.lower() in entry["names"] and category in entry["categories"]
+                allowed_entry
+                for allowed_entry in allowlist
+                if engine.strip().lower() in allowed_entry["names"]
+                and category in allowed_entry["categories"]
             ),
             None,
         )
@@ -203,20 +322,31 @@ def evaluate(results, allowlist):
     return allowed, unexpected
 
 
-def build_report(path, sha256, source, stats, allowed, unexpected):
+def build_report(path, sha256, source, stats, allowed, unexpected, invalid):
     return {
         "artifact": path.name,
         "sha256": sha256,
         "link": "https://www.virustotal.com/gui/file/{0}".format(sha256),
         "source": source,
-        "stats": {key: int(stats.get(key, 0) or 0) for key in STAT_KEYS},
+        "stats": {key: int(stats.get(key, 0)) for key in STAT_KEYS},
+        "invalid": list(invalid),
         "allowed": allowed,
         "unexpected": unexpected,
-        "result": "pass" if not unexpected else "fail",
+        "result": "pass" if not unexpected and not invalid else "fail",
     }
 
 
+def escape_cell(value):
+    """Escapes a value for one Markdown table cell."""
+    text = str(value if value is not None else "")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+    return text.replace("|", "\\|")
+
+
 def render_summary(report):
+    stats_text = ", ".join(
+        "{0}={1}".format(key, report["stats"].get(key, 0)) for key in STAT_KEYS
+    )
     lines = [
         "## VirusTotal scan",
         "",
@@ -224,15 +354,16 @@ def render_summary(report):
         "- SHA-256: `{0}`".format(report["sha256"]),
         "- Report: {0}".format(report["link"]),
         "- Report source: {0}".format(report["source"]),
-        "- Stats: malicious={0}, suspicious={1}, undetected={2}, harmless={3}".format(
-            report["stats"]["malicious"],
-            report["stats"]["suspicious"],
-            report["stats"]["undetected"],
-            report["stats"]["harmless"],
-        ),
+        "- Stats: {0}".format(stats_text),
         "- Result: **{0}**".format("PASS" if report["result"] == "pass" else "FAIL"),
         "",
     ]
+
+    if report.get("invalid"):
+        lines.extend(["### Invalid report", ""])
+        for problem in report["invalid"]:
+            lines.append("- {0}".format(escape_cell(problem)))
+        lines.append("")
 
     if report["allowed"]:
         lines.extend(
@@ -246,11 +377,11 @@ def render_summary(report):
         for detection in report["allowed"]:
             lines.append(
                 "| {0} | {1} | {2} | {3} | {4} |".format(
-                    detection["engine"],
-                    detection["category"],
-                    detection["result"] or "-",
-                    detection.get("allowlist_engine", ""),
-                    detection.get("allowlist_reason", ""),
+                    escape_cell(detection["engine"]),
+                    escape_cell(detection["category"]),
+                    escape_cell(detection["result"] or "-"),
+                    escape_cell(detection.get("allowlist_engine", "")),
+                    escape_cell(detection.get("allowlist_reason", "")),
                 )
             )
         lines.append("")
@@ -267,7 +398,9 @@ def render_summary(report):
         for detection in report["unexpected"]:
             lines.append(
                 "| {0} | {1} | {2} |".format(
-                    detection["engine"], detection["category"], detection["result"] or "-"
+                    escape_cell(detection["engine"]),
+                    escape_cell(detection["category"]),
+                    escape_cell(detection["result"] or "-"),
                 )
             )
         lines.append("")
@@ -356,11 +489,11 @@ def main(argv=None):
                 )
             source = "uploaded"
 
-        attributes = report_document.get("data", {}).get("attributes", {})
-        stats = attributes.get("last_analysis_stats", {})
-        results = attributes.get("last_analysis_results", {})
+        results, stats, invalid = validate_response(report_document, sha256)
         allowed, unexpected = evaluate(results, allowlist)
-        report = build_report(artifact, sha256, source, stats, allowed, unexpected)
+        report = build_report(
+            artifact, sha256, source, stats, allowed, unexpected, invalid
+        )
         write_report(report, arguments.json_path, arguments.summary_path)
     except RuntimeError as error:
         print(str(error), file=sys.stderr)
@@ -370,11 +503,8 @@ def main(argv=None):
     print("sha256: {0}".format(report["sha256"]))
     print("report: {0}".format(report["link"]))
     print(
-        "stats: malicious={0} suspicious={1} undetected={2} harmless={3}".format(
-            report["stats"]["malicious"],
-            report["stats"]["suspicious"],
-            report["stats"]["undetected"],
-            report["stats"]["harmless"],
+        "stats: {0}".format(
+            " ".join("{0}={1}".format(key, report["stats"][key]) for key in STAT_KEYS)
         )
     )
     for detection in report["allowed"]:
@@ -392,8 +522,15 @@ def main(argv=None):
                 detection["engine"], detection["category"], detection["result"] or "-"
             )
         )
+    for problem in report["invalid"]:
+        print("INVALID: {0}".format(problem))
     print("result: {0}".format("PASS" if report["result"] == "pass" else "FAIL"))
-    return 0 if report["result"] == "pass" else 2
+
+    if report["unexpected"]:
+        return 2
+    if report["invalid"]:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

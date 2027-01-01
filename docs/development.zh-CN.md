@@ -14,6 +14,7 @@ dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
 ```
 
@@ -47,7 +48,14 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 `NetDiscTray.exe`：哈希没有报告时上传该文件；命中 `tools/vt-allowlist.json`
 所列引擎的检出会被报告并接受，其他任何恶意或可疑判定都会让作业失败、不创建
 Release。JSON 报告作为 `virustotal-report` artifact 上传，并写入 job summary。
-扫描读取仓库 Secret `VT_API_KEY`，缺少 Secret 时按失败处理。本地可用同样的检查：
+扫描读取仓库 Secret `VT_API_KEY`，缺少 Secret 时按失败处理。判定之前脚本先校验
+响应：`data.id` 必须等于本地 SHA-256，`last_analysis_results` 必须是非空对象且每项
+带有已知类别，`last_analysis_stats` 只允许已知类别、值为非负整数且与逐引擎计数一致。
+检测类（`malicious`、`suspicious`）需要引擎与类别同时命中白名单；`undetected`、
+`harmless`、`timeout`、`confirmed-timeout`、`failure`、`type-unsupported` 只记录、
+不阻断。未知类别、统计不一致、畸形响应或非法白名单都按失败处理。Markdown 摘要会
+转义表格分隔符与换行；`Text hygiene` CI 作业还会运行 `tests/test_vt_scan.py` 中的
+标准库单测。本地可用同样的检查：
 
 ```
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload

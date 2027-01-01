@@ -121,6 +121,7 @@ dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 dotnet run --project tools/NetDisc.Selftest -c Release    # read-only, exit 0
 ```
 

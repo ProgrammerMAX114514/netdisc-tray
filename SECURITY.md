@@ -250,7 +250,13 @@ release. `tools/vt_scan.py` reads the repository secret `VT_API_KEY`, queries by
 SHA-256, uploads the executable when its hash has no report yet, and accepts
 detections only from engines recorded in `tools/vt-allowlist.json` for the
 `malicious` or `suspicious` categories. Any other malicious or suspicious verdict
-fails the job and no release is created. The JSON report is written to the job
+fails the job and no release is created. The script validates the response before
+judging it: `data.id` must equal the local SHA-256, each result must carry a known
+category, and the per-category stats must equal the counts derived from the
+per-engine results. Non-detection categories (`undetected`, `harmless`,
+`timeout`, `confirmed-timeout`, `failure`, `type-unsupported`) are recorded but
+do not block; unknown categories, inconsistent stats, malformed responses or
+invalid allowlists fail closed. The JSON report is written to the job
 summary and uploaded as the `virustotal-report` artifact; the workflow fails
 closed when the secret is missing. The `0.1.0-beta` release passed the gate with
 the allowlisted SecureAge APEX detection and 68 engines reporting clean.

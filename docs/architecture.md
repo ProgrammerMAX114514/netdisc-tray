@@ -393,7 +393,13 @@ single file with `LICENSE`, `NOTICE` and both READMEs, and runs
 `tools/vt_scan.py` before creating the GitHub release. The scan reads the
 repository secret `VT_API_KEY`, accepts detections only from engines recorded in
 `tools/vt-allowlist.json`, and blocks publication on any other malicious or
-suspicious verdict. The release process and the local scan command are in
+suspicious verdict. The response itself is validated first: `data.id` must match
+the local SHA-256, every result category must be known, and the per-category
+stats must equal the counts derived from the per-engine results. Unknown
+categories, inconsistent stats or malformed responses fail closed, while the
+non-detection categories (`undetected`, `harmless`, `timeout`,
+`confirmed-timeout`, `failure`, `type-unsupported`) are recorded without
+blocking. The release process and the local scan command are in
 `docs/development.md`.
 
 ## Text policy
