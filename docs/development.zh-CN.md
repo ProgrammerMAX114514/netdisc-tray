@@ -28,41 +28,68 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 
 ## 发布
 
-发布由签名的版本标签触发，而不是从分支直接发布：
+发布由 `main` 上已签名的版本标签触发，并且由人工发起：
 
 1. 修改 `Directory.Build.props` 里的 `<Version>`（例如 `0.1.0` 或 `0.2.0-beta`）。
 2. 可选：在 `.github/release-notes/<tag>.md` 写发布说明，内含一行
    `Package:`（如 ``Package: `netdisc-tray.win64.zip` ``）。工作流会在该行后插入
    "Full Changelog" 对比链接；没有该文件时生成最小说明。
 3. 用 `git tag -s <tag> -m "<说明>"` 创建签名标签，用 `git tag -v <tag>` 校验后
-   再推送：`git push origin <tag>`。
+   再推送：`git push origin <tag>`。标签规则集只允许仓库所有者创建标签，并禁止
+   标签更新或删除。
+4. 在 `main` 上以已有标签手工触发发布工作流：
 
-推送匹配 `[0-9]*` 的标签会触发 `.github/workflows/release.yml`：检出该标签，
-构建、运行单元测试、发布默认的依赖框架单文件，并且只有在标签、`Directory.Build.props`
-中的 `<Version>` 与 `NetDiscTray.exe` 的 `ProductVersion` 三者一致时才允许发布。
-随后把 `NetDiscTray.exe`、`LICENSE`、`NOTICE`、`README.md`、`README.zh-CN.md`
-打包为 `netdisc-tray.win64.zip`，生成 `SHA256SUMS.txt`，并创建 GitHub Release。
-标签中带 `-` 的标记为预发布。也可以用已有标签手工触发该工作流。
+   ```
+   gh workflow run release.yml --ref main -f tag=<tag>
+   ```
+
+`.github/workflows/release.yml` 只响应来自 `main` 的 `workflow_dispatch`；推送
+标签不再触发。每个作业都检查 `github.ref` 并在第一步再次断言。工作流共四个作业：
+
+- `verify`：校验标签格式（`MAJOR.MINOR.PATCH` 加可选 `-prerelease` 后缀）、要求
+  注解标签、把 `.github/keys/release-signing-key.asc` 导入临时密钥环后用
+  `git verify-tag` 验签、要求签名主密钥指纹等于
+  `.github/keys/release-signing-key.fingerprint`，并要求标签提交是 `origin/main`
+  的祖先。不校验提交签名（GitHub 合并提交由 web-flow 签名）。输出已验证的提交与
+  版本。
+- `build`：以 `fetch-depth: 1` 检出已验证的提交，不使用任何 Secret、只读权限；
+  构建、运行单元测试、发布默认的依赖框架单文件、要求标签/`<Version>`/`ProductVersion`
+  三者一致、把 `NetDiscTray.exe`、`LICENSE`、`NOTICE` 与两份 README 打包为
+  `netdisc-tray.win64.zip`、写 `SHA256SUMS.txt`、准备发布说明、生成
+  `artifact-sha256.json`（可执行文件、zip、校验和文件与说明的 SHA-256），并作为
+  `release-artifacts` 上传。
+- `scan`：检出 `main`（只使用已审核的工具），下载构建产物，按清单重算可执行文件
+  哈希，然后用 `release` environment 的 `VT_API_KEY` Secret 运行 `tools/vt_scan.py
+  --upload`。
+- `publish`：下载构建产物，按清单重算 zip、`SHA256SUMS.txt` 与发布说明的哈希，
+  核对 `SHA256SUMS.txt` 描述的是该 zip，再通过固定到提交 SHA 的发布 Action 创建
+  Release；不执行仓库脚本。
+
+`scan` 与 `publish` 使用受保护的 `release` environment：必需审核人
+`BuddyPRReviewer`、禁止自审、部署分支仅允许 `main`；两个作业都会在运行前等待
+审核人批准。标签中带 `-` 的标记为预发布。
 
 创建 Release 之前，工作流通过 `tools/vt_scan.py` 用 VirusTotal 扫描
 `NetDiscTray.exe`：哈希没有报告时上传该文件；命中 `tools/vt-allowlist.json`
 所列引擎的检出会被报告并接受，其他任何恶意或可疑判定都会让作业失败、不创建
 Release。JSON 报告作为 `virustotal-report` artifact 上传，并写入 job summary。
-扫描读取仓库 Secret `VT_API_KEY`，缺少 Secret 时按失败处理。判定之前脚本先校验
-响应：`data.id` 必须等于本地 SHA-256，`last_analysis_results` 必须是非空对象且每项
-带有已知类别，`last_analysis_stats` 只允许已知类别、值为非负整数且与逐引擎计数一致。
-检测类（`malicious`、`suspicious`）需要引擎与类别同时命中白名单；`undetected`、
-`harmless`、`timeout`、`confirmed-timeout`、`failure`、`type-unsupported` 只记录、
-不阻断。未知类别、统计不一致、畸形响应或非法白名单都按失败处理。Markdown 摘要会
-转义表格分隔符与换行；`Text hygiene` CI 作业还会运行 `tests/test_vt_scan.py` 中的
-标准库单测。本地可用同样的检查：
+扫描读取受保护 `release` environment 的 `VT_API_KEY` Secret，缺少 Secret 时按
+失败处理。判定之前脚本先校验响应：`data.id` 必须等于本地 SHA-256，
+`last_analysis_results` 必须是非空对象且每项带有已知类别，`last_analysis_stats`
+只允许已知类别、值为非负整数且与逐引擎计数一致。检测类（`malicious`、
+`suspicious`）需要引擎与类别同时命中白名单；`undetected`、`harmless`、`timeout`、
+`confirmed-timeout`、`failure`、`type-unsupported` 只记录、不阻断。未知类别、统计
+不一致、畸形响应或非法白名单都按失败处理。Markdown 摘要会转义表格分隔符与换行；
+`Text hygiene` CI 作业还会运行 `tests/test_vt_scan.py` 中的标准库单测。本地可用
+同样的检查：
 
 ```
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 ```
 
-仓库 Secret `VT_API_KEY` 已配置；白名单当前只有 SecureAge APEX。首个发布
-`0.1.0-beta` 通过门禁：仅该引擎命中白名单，其余 68 家未检出（哈希
+`VT_API_KEY` 只保存在 `release` environment secret 中，不存在仓库级 Secret。白名单
+当前只有 SecureAge APEX。首个发布 `0.1.0-beta` 通过门禁：仅该引擎命中白名单，其余
+68 家未检出（哈希
 `c5d7df59744d56153620963434e7cc93ef6656196aa1395170b2df93cf39df7c` 的报告）。
 
 `Directory.Build.props` 里的 `<Version>` 是唯一的版本来源：程序集元数据、About
@@ -162,6 +189,9 @@ BUILTIN\Users 读取与执行权限，因此自检无需提权。两行末尾都
 | Issue 表单 | `.github/ISSUE_TEMPLATE/*.yml`，其中 `config.yml` 管外链与 `blank_issues_enabled` |
 | 发布说明分类 | `.github/release.yml`，按拉取请求标签分组 |
 | 每个标签的发布说明 | `.github/release-notes/<tag>.md`，可选 |
+| 发布工作流 | `.github/workflows/release.yml`（从 `main` 手动 `workflow_dispatch`，输入已有签名标签） |
+| 发布签名公钥 | `.github/keys/release-signing-key.asc` 与 `.github/keys/release-signing-key.fingerprint` |
+| 标签保护与发布审批 | 标签规则集（仅所有者可创建，禁更新/删除）与 `release` environment（审核人 `BuddyPRReviewer`、禁自审、仅 `main`、`VT_API_KEY` environment secret） |
 | 审核指派 | `.github/CODEOWNERS` |
 | 合并策略 | 仅合并提交；关闭 squash 与 rebase；合并后删除分支 |
 

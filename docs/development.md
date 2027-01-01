@@ -31,7 +31,7 @@ scope with a written reason.
 
 ## Releasing
 
-Releases are cut from a signed version tag, not from a branch:
+Releases are cut from a signed version tag on `main` and started by hand:
 
 1. Bump `<Version>` in `Directory.Build.props` (for example `0.1.0` or
    `0.2.0-beta`).
@@ -40,17 +40,47 @@ Releases are cut from a signed version tag, not from a branch:
    inserts a "Full Changelog" comparison link after that line. Without the file
    a minimal note is generated.
 3. Create a signed tag with `git tag -s <tag> -m "<message>"`, verify it with
-   `git tag -v <tag>`, and push it: `git push origin <tag>`.
+   `git tag -v <tag>`, and push it: `git push origin <tag>`. The tag rulesets
+   allow only the repository owner to create tags and prevent tags from being
+   updated or deleted.
+4. Start the release workflow from `main` with the existing tag:
 
-Pushing a tag that matches `[0-9]*` runs `.github/workflows/release.yml`. The
-workflow checks out the tag, builds, runs the unit tests, publishes the default
-framework-dependent single file and refuses to publish unless the tag, the
-`<Version>` in `Directory.Build.props` and the `ProductVersion` reported by
-`NetDiscTray.exe` agree. It then packs `NetDiscTray.exe`, `LICENSE`, `NOTICE`,
-`README.md` and `README.zh-CN.md` into `netdisc-tray.win64.zip`, writes
-`SHA256SUMS.txt` and creates the GitHub release. A tag containing `-` is marked
-as a prerelease. The workflow can also be dispatched by hand with an existing
-tag.
+   ```
+   gh workflow run release.yml --ref main -f tag=<tag>
+   ```
+
+`.github/workflows/release.yml` runs only on `workflow_dispatch` from `main`;
+pushing a tag no longer starts it. Every job checks `github.ref` and asserts it
+in its first step. The workflow has four jobs:
+
+- `verify` checks the tag format (`MAJOR.MINOR.PATCH` with an optional
+  `-prerelease` suffix), requires an annotated tag, verifies it with
+  `git verify-tag` using the public key in `.github/keys/release-signing-key.asc`
+  imported into a temporary keyring, requires the signing primary fingerprint to
+  match `.github/keys/release-signing-key.fingerprint`, and requires the tag
+  commit to be an ancestor of `origin/main`. Commit signatures are not checked
+  because GitHub merge commits are signed by web-flow. It outputs the verified
+  commit and version.
+- `build` checks out the verified commit with `fetch-depth: 1`, uses no secrets
+  and read-only permissions; it builds, runs the unit tests, publishes the
+  default framework-dependent single file, requires the tag, `<Version>` and
+  `ProductVersion` to agree, packs `NetDiscTray.exe`, `LICENSE`, `NOTICE` and
+  both READMEs into `netdisc-tray.win64.zip`, writes `SHA256SUMS.txt`, prepares
+  the release notes, writes `artifact-sha256.json` with the SHA-256 of the
+  executable, zip, checksum file and notes, and uploads them as
+  `release-artifacts`.
+- `scan` checks out `main` (reviewed tools only), downloads the build artifacts,
+  re-hashes the executable against the manifest, and runs `tools/vt_scan.py
+  --upload` with the `VT_API_KEY` secret from the `release` environment.
+- `publish` downloads the build artifacts, re-hashes the zip, `SHA256SUMS.txt`
+  and release notes against the manifest, verifies that `SHA256SUMS.txt`
+  describes the zip, and creates the release through the release action pinned
+  to a commit SHA; it runs no repository scripts.
+
+`scan` and `publish` use the protected `release` environment: the required
+reviewer is `BuddyPRReviewer`, self-review is prevented, and the deployment
+branch policy allows only `main`. Each waits for the reviewer's approval before
+it runs. A tag containing `-` is marked as a prerelease.
 
 Before the release is created, the workflow scans `NetDiscTray.exe` with
 VirusTotal through `tools/vt_scan.py`. The executable is uploaded when no
@@ -58,15 +88,15 @@ report exists for its hash; a detection by an engine listed in
 `tools/vt-allowlist.json` is reported and accepted, and any other malicious or
 suspicious verdict fails the job so no release is created. The JSON report is
 uploaded as the `virustotal-report` artifact and written to the job summary.
-The scan reads the repository secret `VT_API_KEY`; when the secret is missing
-the job fails closed. Before judging the verdict the script validates the
-response: `data.id` must equal the local SHA-256, `last_analysis_results` must
-be a non-empty object whose entries carry a known category, and
-`last_analysis_stats` may contain only known categories with non-negative
-integer counts equal to the per-engine totals. Detections (`malicious`,
-`suspicious`) require an allowlist entry matching both engine and category;
-`undetected`, `harmless`, `timeout`, `confirmed-timeout`, `failure` and
-`type-unsupported` are recorded but never block. An unknown category, an
+The scan reads the `VT_API_KEY` environment secret from the protected `release`
+environment; when the secret is missing the job fails closed. Before judging
+the verdict the script validates the response: `data.id` must equal the local
+SHA-256, `last_analysis_results` must be a non-empty object whose entries carry
+a known category, and `last_analysis_stats` may contain only known categories
+with non-negative integer counts equal to the per-engine totals. Detections
+(`malicious`, `suspicious`) require an allowlist entry matching both engine and
+category; `undetected`, `harmless`, `timeout`, `confirmed-timeout`, `failure`
+and `type-unsupported` are recorded but never block. An unknown category, an
 inconsistent statistic, a malformed response or an invalid allowlist fails
 closed. The Markdown summary escapes table separators and newlines, and the
 `Text hygiene` CI job also runs the standard-library tests in
@@ -77,9 +107,10 @@ environment:
 python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 ```
 
-The repository secret `VT_API_KEY` is configured. The allowlist currently holds
-only SecureAge APEX. The first release, `0.1.0-beta`, passed the gate with that
-allowlisted detection and 68 clean engines (report for hash
+`VT_API_KEY` is stored only as a `release` environment secret; no repository
+level secret exists. The allowlist currently holds only SecureAge APEX. The
+first release, `0.1.0-beta`, passed the gate with that allowlisted detection and
+68 clean engines (report for hash
 `c5d7df59744d56153620963434e7cc93ef6656196aa1395170b2df93cf39df7c`).
 
 The `<Version>` value in `Directory.Build.props` is the single source of truth:
@@ -193,6 +224,9 @@ decoration. Where each piece lives:
 | Issue forms | `.github/ISSUE_TEMPLATE/*.yml`, with `config.yml` holding the contact links and `blank_issues_enabled` |
 | Release note categories | `.github/release.yml`, keyed on pull request labels |
 | Release notes per tag | `.github/release-notes/<tag>.md`, optional |
+| Release workflow | `.github/workflows/release.yml` (manual `workflow_dispatch` from `main` with an existing signed tag) |
+| Release signing key | `.github/keys/release-signing-key.asc` and `.github/keys/release-signing-key.fingerprint` |
+| Tag protection and release approval | tag rulesets (owner-only creation, no update or deletion) and the `release` environment (reviewer `BuddyPRReviewer`, self-review prevented, `main` only, `VT_API_KEY` environment secret) |
 | Review assignment | `.github/CODEOWNERS` |
 | Merge policy | merge commits only, squash and rebase disabled, branch deleted after merge |
 

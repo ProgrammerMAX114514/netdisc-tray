@@ -387,19 +387,22 @@ log directory, so the application still has exactly two process start sites.
 
 ## Release gate
 
-`.github/workflows/release.yml` builds a tagged version, verifies that the tag,
-`<Version>` and the published executable's `ProductVersion` agree, packages the
-single file with `LICENSE`, `NOTICE` and both READMEs, and runs
-`tools/vt_scan.py` before creating the GitHub release. The scan reads the
-repository secret `VT_API_KEY`, accepts detections only from engines recorded in
-`tools/vt-allowlist.json`, and blocks publication on any other malicious or
-suspicious verdict. The response itself is validated first: `data.id` must match
-the local SHA-256, every result category must be known, and the per-category
-stats must equal the counts derived from the per-engine results. Unknown
-categories, inconsistent stats or malformed responses fail closed, while the
-non-detection categories (`undetected`, `harmless`, `timeout`,
-`confirmed-timeout`, `failure`, `type-unsupported`) are recorded without
-blocking. The release process and the local scan command are in
+`.github/workflows/release.yml` is started manually from `main`
+(`workflow_dispatch` with an existing signed tag), verifies that the annotated
+tag signature matches the release public key and fingerprint under
+`.github/keys/` and that the tag commit is an ancestor of `origin/main`, builds
+in a secretless job, binds the artifacts with a SHA-256 manifest, and runs the
+VirusTotal scan and publication in jobs bound to the protected `release`
+environment (independent reviewer, self-review prevented, `main` only).
+`tools/vt_scan.py` reads `VT_API_KEY` from that environment, accepts detections
+only from engines recorded in `tools/vt-allowlist.json`, and blocks publication
+on any other malicious or suspicious verdict. The response itself is validated
+first: `data.id` must match the local SHA-256, every result category must be
+known, and the per-category stats must equal the counts derived from the
+per-engine results. Unknown categories, inconsistent stats or malformed
+responses fail closed, while the non-detection categories (`undetected`,
+`harmless`, `timeout`, `confirmed-timeout`, `failure`, `type-unsupported`) are
+recorded without blocking. The release process and the local scan command are in
 `docs/development.md`.
 
 ## Text policy

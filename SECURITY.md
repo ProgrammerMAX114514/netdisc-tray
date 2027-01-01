@@ -245,21 +245,32 @@ an earlier build of the same tree (`a1e3811d...`) gave the same 1/69 verdict.
 
 ### Release gate
 
+Releases are started manually from `main` (`workflow_dispatch` with an existing
+tag); pushing a tag does not trigger a release. The workflow first verifies that
+the tag is an annotated signed tag whose signing primary fingerprint matches the
+key recorded in `.github/keys/release-signing-key.fingerprint` and that the tag
+commit is an ancestor of `origin/main`. The build job uses no secrets and
+read-only permissions and binds its outputs with an `artifact-sha256.json`
+manifest; the scan and publish jobs run in the protected `release` environment,
+which requires an independent reviewer (`BuddyPRReviewer`), prevents self-review
+and allows only `main`.
+
 The release workflow requires a VirusTotal scan before creating a GitHub
-release. `tools/vt_scan.py` reads the repository secret `VT_API_KEY`, queries by
-SHA-256, uploads the executable when its hash has no report yet, and accepts
-detections only from engines recorded in `tools/vt-allowlist.json` for the
-`malicious` or `suspicious` categories. Any other malicious or suspicious verdict
-fails the job and no release is created. The script validates the response before
-judging it: `data.id` must equal the local SHA-256, each result must carry a known
-category, and the per-category stats must equal the counts derived from the
-per-engine results. Non-detection categories (`undetected`, `harmless`,
-`timeout`, `confirmed-timeout`, `failure`, `type-unsupported`) are recorded but
-do not block; unknown categories, inconsistent stats, malformed responses or
-invalid allowlists fail closed. The JSON report is written to the job
-summary and uploaded as the `virustotal-report` artifact; the workflow fails
-closed when the secret is missing. The `0.1.0-beta` release passed the gate with
-the allowlisted SecureAge APEX detection and 68 engines reporting clean.
+release. `tools/vt_scan.py` reads the `VT_API_KEY` environment secret (no
+repository-level secret exists), queries by SHA-256, uploads the executable when
+its hash has no report yet, and accepts detections only from engines recorded in
+`tools/vt-allowlist.json` for the `malicious` or `suspicious` categories. Any
+other malicious or suspicious verdict fails the job and no release is created.
+The script validates the response before judging it: `data.id` must equal the
+local SHA-256, each result must carry a known category, and the per-category
+stats must equal the counts derived from the per-engine results. Non-detection
+categories (`undetected`, `harmless`, `timeout`, `confirmed-timeout`, `failure`,
+`type-unsupported`) are recorded but do not block; unknown categories,
+inconsistent stats, malformed responses or invalid allowlists fail closed. The
+JSON report is written to the job summary and uploaded as the `virustotal-report`
+artifact; the workflow fails closed when the secret is missing. The `0.1.0-beta`
+release passed the gate with the allowlisted SecureAge APEX detection and 68
+engines reporting clean.
 
 ### Why this shape attracts detections
 

@@ -48,7 +48,7 @@ same request through the same path.
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
 | About dialog with the build version and GitHub link | implemented, not yet verified on hardware |
 | Protected ProgramData state/log directory and one-time legacy journal import | implemented, not yet verified on hardware |
-| Release workflow with a VirusTotal gate | implemented; `0.1.0-beta` published (prerelease) |
+| Release workflow with a VirusTotal gate | implemented; manual dispatch from main with a signed tag, independent environment approval and a VirusTotal gate; `0.1.0-beta` published (prerelease) |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 

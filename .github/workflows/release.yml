@@ -1,37 +1,45 @@
 # =============================================================================
-# release.yml - build and publish a release when a version tag is pushed.
+# release.yml - build, scan and publish a release from a signed tag on main.
 #
-# The tag is treated as a claim, not as the source of truth: the workflow reads
-# the version declared in Directory.Build.props, builds the tree, reads the
-# version the published executable carries and refuses to publish unless all
-# three agree. That way a release can never contain a binary that disagrees
-# with its tag.
+# The release is started by hand from main (workflow_dispatch) with the name of
+# an existing signed version tag. It never runs because a tag was pushed, and
+# every job refuses to run unless the workflow was dispatched from main.
 #
-# Before anything is published, the executable is checked on VirusTotal. A
-# detection by an engine that is not in tools/vt-allowlist.json stops the job;
-# a detection by an allowlisted engine is reported and does not block. The
-# release is only created when the scan passes, and the report is uploaded as
-# an artifact and written to the job summary.
+# verify: checks the tag format, imports only the release public key from
+#         .github/keys/release-signing-key.asc, verifies the annotated tag with
+#         git verify-tag and requires the signing primary key fingerprint to
+#         equal .github/keys/release-signing-key.fingerprint. The tag commit
+#         must be an ancestor of origin/main. Commit signatures are not checked
+#         here because merge commits are signed by GitHub web-flow.
+# build:  checks out the verified commit, builds, tests, publishes, packages,
+#         prepares the release notes and writes artifact-sha256.json. It uses
+#         no secrets and has read-only permissions.
+# scan:   waits for approval of the release environment, checks out main (only
+#         reviewed tools), downloads the build artifacts, re-hashes the
+#         executable against the manifest and scans it on VirusTotal with the
+#         VT_API_KEY environment secret.
+# publish: waits for approval of the release environment, re-hashes the zip,
+#         SHA256SUMS.txt and release notes against the manifest, checks that
+#         SHA256SUMS.txt describes the zip, and creates the GitHub release
+#         through the pinned release action without running repository scripts.
 #
-# Release notes come from .github/release-notes/<tag>.md when that file exists;
-# otherwise a minimal body is generated. The zip contains the published
-# framework-dependent single file plus the license, notice and readme files,
-# matching the manual release procedure in docs/development.md.
+# Release notes come from .github/release-notes/<tag>.md when that file exists
+# in the tag commit; otherwise a minimal body is generated. A "Full Changelog"
+# link is inserted after the "Package:" line. The zip contains the published
+# framework-dependent single file plus the license, notice and readme files.
 # =============================================================================
 name: Release
 
 on:
-  push:
-    tags:
-      - '[0-9]*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build a release for (e.g. 0.1.0-beta)'
+        description: 'Existing signed version tag on main (e.g. 0.1.1-beta)'
         required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DOTNET_NOLOGO: '1'
@@ -39,39 +47,204 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
   CI: 'true'
 
-jobs:
-  release:
-    name: Build and publish
-    runs-on: windows-latest
-    timeout-minutes: 40
+concurrency:
+  group: release
+  cancel-in-progress: false
 
+jobs:
+  verify:
+    name: Verify the tag
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Resolve the tag
+      - name: Assert the workflow runs from main
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw "The release workflow must be dispatched from main (got '$env:GITHUB_REF')."
+          }
+
+      - name: Check out main with full history and tags
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the signed tag and resolve its commit
         id: version
         shell: pwsh
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          $tag = $env:INPUT_TAG
-          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = $env:GITHUB_REF_NAME }
+          $tag = "$env:INPUT_TAG"
           if ([string]::IsNullOrWhiteSpace($tag)) { throw "No tag to release." }
-          Write-Host "releasing $tag"
-          "tag=$tag" >> $env:GITHUB_OUTPUT
+          if ($tag -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+            throw "Tag '$tag' is not a release version."
+          }
 
-      - name: Check out the repository
+          git fetch origin --tags --force
+          if ($LASTEXITCODE -ne 0) { throw "Fetching tags failed." }
+          git fetch --force origin "+refs/heads/main:refs/remotes/origin/main"
+          if ($LASTEXITCODE -ne 0) { throw "Fetching main failed." }
+
+          $tagRef = "refs/tags/$tag"
+          $tagType = & git cat-file -t $tagRef 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tag '$tag' does not exist."
+          }
+          if ($tagType -ne 'tag') {
+            throw "Tag '$tag' is not an annotated tag."
+          }
+
+          $commitOutput = & git rev-parse "$tagRef^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cannot resolve the commit of tag '$tag'."
+          }
+          $commit = "$commitOutput".Trim()
+          if ($commit -notmatch '^[0-9a-f]{40}$') {
+            throw "Cannot resolve the commit of tag '$tag'."
+          }
+
+          git merge-base --is-ancestor $commit refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "Tag '$tag' points at $commit, which is not an ancestor of origin/main."
+          }
+
+          $fingerprintFile = ".github/keys/release-signing-key.fingerprint"
+          $keyFile = ".github/keys/release-signing-key.asc"
+          if (-not (Test-Path -LiteralPath $fingerprintFile)) { throw "Missing $fingerprintFile." }
+          if (-not (Test-Path -LiteralPath $keyFile)) { throw "Missing $keyFile." }
+          $fingerprint = (Get-Content -LiteralPath $fingerprintFile -Raw).Trim().ToUpperInvariant()
+          if ($fingerprint -notmatch '^[0-9A-F]{40}$') { throw "Invalid release fingerprint file." }
+
+          # Prefer a native Win32 gpg. The gpg.exe shipped under Git's
+          # usr\bin is an MSYS2 build: it reads GNUPGHOME and file arguments
+          # as POSIX paths, so a Windows path such as C:\... breaks its
+          # keyring setup. When only that build is available it is used with
+          # paths converted by cygpath.
+          $gpg = $null
+          $gpgIsMsys = $false
+          $nativeCandidates = @()
+          if ($env:ProgramFiles) { $nativeCandidates += (Join-Path $env:ProgramFiles 'GnuPG\bin\gpg.exe') }
+          if (${env:ProgramFiles(x86)}) { $nativeCandidates += (Join-Path ${env:ProgramFiles(x86)} 'GnuPG\bin\gpg.exe') }
+          $nativeCandidates += 'C:\ProgramData\chocolatey\bin\gpg.exe'
+          foreach ($candidate in $nativeCandidates) {
+            if (Test-Path -LiteralPath $candidate) { $gpg = $candidate; break }
+          }
+          if (-not $gpg) {
+            $command = Get-Command gpg -ErrorAction SilentlyContinue
+            if ($command) {
+              $gpg = $command.Source
+              if ($gpg -match '(?i)[\\/]usr[\\/]bin[\\/]gpg\.exe$') { $gpgIsMsys = $true }
+            }
+          }
+          if (-not $gpg) {
+            foreach ($candidate in @(
+              'C:\Program Files\Git\usr\bin\gpg.exe',
+              'C:\Program Files\Git\mingw64\bin\gpg.exe'
+            )) {
+              if (Test-Path -LiteralPath $candidate) {
+                $gpg = $candidate
+                $gpgIsMsys = $candidate -match '(?i)[\\/]usr[\\/]bin[\\/]gpg\.exe$'
+                break
+              }
+            }
+          }
+          if (-not $gpg) { throw "gpg was not found on the runner." }
+
+          $gnupgHome = Join-Path $env:RUNNER_TEMP ("gnupg-release-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $gnupgHome -Force | Out-Null
+          $keyPath = (Resolve-Path -LiteralPath $keyFile).Path
+          $gpgHomeArg = $gnupgHome
+          $gpgKeyArg = $keyPath
+          if ($gpgIsMsys) {
+            $cygpath = Join-Path (Split-Path -Parent $gpg) 'cygpath.exe'
+            if (-not (Test-Path -LiteralPath $cygpath)) {
+              throw "cygpath was not found next to the MSYS gpg at $gpg."
+            }
+            $gpgHomeArg = (& $cygpath -u $gnupgHome).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $gpgHomeArg.StartsWith('/')) {
+              throw "Converting the GnuPG home to a POSIX path failed."
+            }
+            $gpgKeyArg = (& $cygpath -u $keyPath).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $gpgKeyArg.StartsWith('/')) {
+              throw "Converting the public key path to a POSIX path failed."
+            }
+          }
+          Write-Host "using gpg: $gpg"
+
+          $previousGnupgHome = $env:GNUPGHOME
+          try {
+            $env:GNUPGHOME = $gpgHomeArg
+            & $gpg --batch --quiet --import $gpgKeyArg
+            if ($LASTEXITCODE -ne 0) { throw "Importing the release public key failed." }
+
+            $verifyOutput = & git -c "gpg.program=$gpg" verify-tag --raw $tagRef 2>&1
+            $verifyExit = $LASTEXITCODE
+            $lines = @($verifyOutput | ForEach-Object { "$_" })
+            if ($verifyExit -ne 0) {
+              $lines | ForEach-Object { Write-Host $_ }
+              throw "Tag '$tag' signature verification failed."
+            }
+
+            $valid = $lines | Where-Object { $_ -match '^\[GNUPG:\] VALIDSIG ' } | Select-Object -First 1
+            if (-not $valid) { throw "No VALIDSIG status for tag '$tag'." }
+            $fields = $valid -split '\s+'
+            $primary = $fields[-1].ToUpperInvariant()
+            if ($primary -ne $fingerprint) {
+              throw "Tag '$tag' is signed by $primary, expected $fingerprint."
+            }
+
+            Write-Host "tag $tag is signed by $primary; commit $commit is an ancestor of origin/main"
+          } finally {
+            if ($null -ne $previousGnupgHome) {
+              $env:GNUPGHOME = $previousGnupgHome
+            } else {
+              Remove-Item Env:GNUPGHOME -ErrorAction SilentlyContinue
+            }
+            Remove-Item -Recurse -Force -LiteralPath $gnupgHome -ErrorAction SilentlyContinue
+          }
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$tag" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+
+  build:
+    name: Build the release artifacts
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Assert the workflow runs from main
+        id: meta
+        shell: pwsh
+        env:
+          VERIFIED_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw "The release workflow must be dispatched from main (got '$env:GITHUB_REF')."
+          }
+          "version=$env:VERIFIED_VERSION" >> $env:GITHUB_OUTPUT
+
+      - name: Check out the verified commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.version.outputs.tag }}
+          ref: ${{ needs.verify.outputs.commit }}
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Install the pinned SDK
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.401'
-
-      - name: Install Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
@@ -101,7 +274,7 @@ jobs:
       - name: Verify the tag against the built version
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_TAG: ${{ needs.verify.outputs.version }}
         run: |
           $tag = $env:RELEASE_TAG
           $props = Get-Content Directory.Build.props -Raw
@@ -131,40 +304,28 @@ jobs:
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item artifacts\publish\NetDiscTray.exe, LICENSE, NOTICE, README.md, README.zh-CN.md $stage
-          $zipName = 'netdisc-tray.win64.zip'
-          $zip = Join-Path (Resolve-Path .).Path $zipName
+          $zip = "artifacts\netdisc-tray.win64.zip"
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           if (-not (Test-Path $zip)) { throw "Packaging failed." }
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-          "$hash  $zipName" | Set-Content -Encoding ascii SHA256SUMS.txt
-          Get-ChildItem $zipName, SHA256SUMS.txt | Format-Table Name, Length
-
-      - name: Scan the artifact with VirusTotal
-        env:
-          VT_API_KEY: ${{ secrets.VT_API_KEY }}
-        run: >
-          python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
-          --json artifacts/vt-report.json --summary "$env:GITHUB_STEP_SUMMARY"
-
-      - name: Upload the VirusTotal report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: virustotal-report
-          path: artifacts/vt-report.json
-          if-no-files-found: warn
+          "$hash  netdisc-tray.win64.zip" | Set-Content -Encoding ascii artifacts\SHA256SUMS.txt
+          Get-ChildItem $zip, artifacts\SHA256SUMS.txt | Format-Table Name, Length
 
       - name: Pick the release notes
-        id: notes
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_TAG: ${{ needs.verify.outputs.version }}
         run: |
           $tag = $env:RELEASE_TAG
-          $notes = ".github/release-notes/$tag.md"
-          if (-not (Test-Path $notes)) {
-            $notes = Join-Path $env:RUNNER_TEMP "notes.md"
+          if ($tag -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+            throw "Tag '$tag' is not a release version."
+          }
+          $notes = "artifacts\release-notes.md"
+          $source = ".github\release-notes\$tag.md"
+          if (Test-Path -LiteralPath $source) {
+            Copy-Item -LiteralPath $source -Destination $notes
+          } else {
             @(
               "Build of tag ``$tag``.",
               "",
@@ -177,12 +338,16 @@ jobs:
           # version-sorted tag immediately before the one being released;
           # when there is none (first release), no link is added.
           git fetch --quiet origin "+refs/tags/*:refs/tags/*"
+          if ($LASTEXITCODE -ne 0) { throw "Fetching tags for the changelog link failed." }
           $tags = @(@(git tag --sort="-v:refname") | Where-Object { $_ })
           $index = [array]::IndexOf($tags, $tag)
           if ($index -ge 0 -and $index -lt ($tags.Count - 1)) {
             $previous = $tags[$index + 1]
+            if ($previous -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+              throw "Previous tag '$previous' is not a release version."
+            }
             $changelog = "**Full Changelog**: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/compare/$previous...$tag"
-            $lines = @(Get-Content $notes)
+            $lines = @(Get-Content -LiteralPath $notes)
             $packageLine = $null
             for ($i = 0; $i -lt $lines.Count; $i++) {
               # Match the "Package:" line regardless of markdown backticks.
@@ -213,17 +378,167 @@ jobs:
             Write-Host "no previous tag found; the Full Changelog link is skipped"
           }
 
-          Write-Host "using $notes"
-          "path=$notes" >> $env:GITHUB_OUTPUT
+      - name: Write the artifact hash manifest
+        shell: pwsh
+        run: |
+          $files = [ordered]@{
+            'NetDiscTray.exe' = 'artifacts\publish\NetDiscTray.exe'
+            'netdisc-tray.win64.zip' = 'artifacts\netdisc-tray.win64.zip'
+            'SHA256SUMS.txt' = 'artifacts\SHA256SUMS.txt'
+            'release-notes.md' = 'artifacts\release-notes.md'
+          }
+          $hashes = [ordered]@{}
+          foreach ($name in $files.Keys) {
+            $path = $files[$name]
+            if (-not (Test-Path -LiteralPath $path)) { throw "Missing artifact: $path" }
+            $hashes[$name] = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLower()
+          }
+          $hashes | ConvertTo-Json | Set-Content -Encoding ascii artifacts\artifact-sha256.json
+          Get-Content artifacts\artifact-sha256.json
+
+      - name: Upload the release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts
+          path: |
+            artifacts/publish/NetDiscTray.exe
+            artifacts/netdisc-tray.win64.zip
+            artifacts/SHA256SUMS.txt
+            artifacts/release-notes.md
+            artifacts/artifact-sha256.json
+          if-no-files-found: error
+          retention-days: 7
+
+  scan:
+    name: Scan the artifact with VirusTotal
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Assert the workflow runs from main
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw "The release workflow must be dispatched from main (got '$env:GITHUB_REF')."
+          }
+
+      - name: Check out the reviewed tools from main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Download the release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: release-artifacts
+          path: artifacts
+
+      - name: Verify the executable against the build manifest
+        shell: pwsh
+        run: |
+          $manifestPath = "artifacts\artifact-sha256.json"
+          $exe = "artifacts\publish\NetDiscTray.exe"
+          if (-not (Test-Path -LiteralPath $manifestPath)) { throw "Missing build manifest." }
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable." }
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $expected = "$($manifest.'NetDiscTray.exe')".ToLowerInvariant()
+          if ($expected -notmatch '^[0-9a-f]{64}$') { throw "Manifest has no valid executable hash." }
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Executable SHA-256 does not match the build manifest." }
+          Write-Host "NetDiscTray.exe sha256: $actual"
+
+      - name: Scan the artifact with VirusTotal
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: >
+          python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
+          --json artifacts/vt-report.json --summary "$env:GITHUB_STEP_SUMMARY"
+
+      - name: Upload the VirusTotal report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: virustotal-report
+          path: artifacts/vt-report.json
+          if-no-files-found: warn
+
+  publish:
+    name: Publish the release
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [build, scan]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Assert the workflow runs from main
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw "The release workflow must be dispatched from main (got '$env:GITHUB_REF')."
+          }
+
+      - name: Download the release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: release-artifacts
+          path: artifacts
+
+      - name: Verify the release files against the build manifest
+        shell: pwsh
+        run: |
+          $manifestPath = "artifacts\artifact-sha256.json"
+          $zip = "artifacts\netdisc-tray.win64.zip"
+          $sums = "artifacts\SHA256SUMS.txt"
+          $notes = "artifacts\release-notes.md"
+          foreach ($file in @($manifestPath, $zip, $sums, $notes)) {
+            if (-not (Test-Path -LiteralPath $file)) { throw "Missing artifact: $file" }
+          }
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          $sumsHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $sums).Hash.ToLowerInvariant()
+          $notesHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $notes).Hash.ToLowerInvariant()
+          if ($zipHash -ne "$($manifest.'netdisc-tray.win64.zip')".ToLowerInvariant()) {
+            throw "The zip does not match the build manifest."
+          }
+          if ($sumsHash -ne "$($manifest.'SHA256SUMS.txt')".ToLowerInvariant()) {
+            throw "SHA256SUMS.txt does not match the build manifest."
+          }
+          if ($notesHash -ne "$($manifest.'release-notes.md')".ToLowerInvariant()) {
+            throw "The release notes do not match the build manifest."
+          }
+          $lines = @(Get-Content -LiteralPath $sums | Where-Object { $_ -ne "" })
+          if ($lines.Count -ne 1) { throw "SHA256SUMS.txt must contain exactly one line." }
+          if ($lines[0] -match '^([0-9a-fA-F]{64})  netdisc-tray\.win64\.zip$') {
+            $sumHash = $Matches[1].ToLowerInvariant()
+          } else {
+            throw "SHA256SUMS.txt does not describe netdisc-tray.win64.zip."
+          }
+          if ($sumHash -ne $zipHash) {
+            throw "SHA256SUMS.txt hash does not match the zip."
+          }
+          Write-Host "release files match the manifest; zip sha256: $zipHash"
 
       - name: Create the GitHub release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: netdisc-tray ${{ steps.version.outputs.tag }}
-          body_path: ${{ steps.notes.outputs.path }}
+          tag_name: ${{ needs.build.outputs.version }}
+          name: netdisc-tray ${{ needs.build.outputs.version }}
+          body_path: artifacts/release-notes.md
           files: |
-            netdisc-tray.win64.zip
-            SHA256SUMS.txt
-          prerelease: ${{ contains(steps.version.outputs.tag, '-') }}
+            artifacts/netdisc-tray.win64.zip
+            artifacts/SHA256SUMS.txt
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
           fail_on_unmatched_files: true
