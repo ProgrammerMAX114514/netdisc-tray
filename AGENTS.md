@@ -183,6 +183,7 @@ is: a read-only check, or something that changes network state.
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |
 | `tools/vt_scan.py`, `tools/vt-allowlist.json` | VirusTotal release gate and accepted false-positive engines |
+| `.github/workflows/release.yml`, `.github/keys/` | Manual main-only release workflow; release signing public key and pinned fingerprint |
 | `docs/architecture.md` | Layers, classification order, switching, tray states |
 | `docs/testing.md` | Hardware cases, expected tray state and log line per case |
 

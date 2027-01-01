@@ -289,14 +289,16 @@ UI 线程独占托盘图标、菜单与轮询定时器。切换逻辑在协调�
 
 ## 发布门禁
 
-`.github/workflows/release.yml` 构建带标签的版本，校验标签、`<Version>` 与发布
-可执行文件的 `ProductVersion` 一致，把单文件与 `LICENSE`、`NOTICE`、两份 README
-一起打包，并在创建 GitHub Release 前运行 `tools/vt_scan.py`。扫描读取仓库 Secret
-`VT_API_KEY`，只接受 `tools/vt-allowlist.json` 中记录的引擎的检出，其他任何恶意
-或可疑判定都阻止发布。判定前会先校验响应本身：`data.id` 必须等于本地 SHA-256、
-每个结果的类别必须已知、逐类统计必须等于逐引擎计数；未知类别、统计不一致或畸形响应
-按失败处理，非检测类（`undetected`、`harmless`、`timeout`、`confirmed-timeout`、
-`failure`、`type-unsupported`）只记录、不阻断。发布流程与本地扫描命令见
+`.github/workflows/release.yml` 从 `main` 手动触发（`workflow_dispatch` 输入已有
+签名标签），校验注解标签签名与 `.github/keys/` 中公钥及固定指纹匹配、标签提交是
+`origin/main` 的祖先；构建作业不使用 Secret 并以 SHA-256 清单绑定产物；VirusTotal
+扫描与发布作业绑定受保护的 `release` environment（独立审核人、禁止自审、仅
+`main`）。`tools/vt_scan.py` 从该 environment 读取 `VT_API_KEY`，只接受
+`tools/vt-allowlist.json` 中记录的引擎的检出，其他任何恶意或可疑判定都阻止发布。
+判定前会先校验响应本身：`data.id` 必须等于本地 SHA-256、每个结果的类别必须已知、
+逐类统计必须等于逐引擎计数；未知类别、统计不一致或畸形响应按失败处理，非检测类
+（`undetected`、`harmless`、`timeout`、`confirmed-timeout`、`failure`、
+`type-unsupported`）只记录、不阻断。发布流程与本地扫描命令见
 `docs/development.zh-CN.md`。
 
 ## 文本策略

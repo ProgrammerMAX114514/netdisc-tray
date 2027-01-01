@@ -43,7 +43,7 @@ Wi-Fi 恢复时需要重新关联。
 | 通过计划任务开机自启 | 已实现，尚未在真机验证 |
 | 展示构建版本与 GitHub 链接的 About 对话框 | 已实现，尚未在真机验证 |
 | 受保护的 ProgramData 状态/日志目录与一次性旧状态日志导入 | 已实现，尚未在真机验证 |
-| 带 VirusTotal 门禁的 tag 发布工作流 | 已实现；`0.1.0-beta` 已发布（预发布） |
+| 带 VirusTotal 门禁的发布工作流 | 已实现：从 main 手动触发、校验签名标签、环境独立审批与 VirusTotal 门禁；`0.1.0-beta` 已发布（预发布） |
 
 其余真机用例见 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
