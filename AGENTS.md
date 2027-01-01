@@ -75,7 +75,10 @@ makes a test pass.
    first adapter is touched, and a failed write stops the operation. Do not
    reorder that to save a round trip.
 5. **Failure polarity is inverted in two places, and must stay inverted.**
-   `FileAppLog` never throws, because logging must not take the process down.
+   `FileAppLog` never throws for a runtime failure, because logging must not take
+   the process down: its disposed flag and writer are guarded by the same lock,
+   every write path catches non-fatal exceptions, and a field formatter that
+   throws is replaced with a fixed token instead of propagating.
    `StateJournal.Write` throws, because a switch must not proceed without a record
    of what to undo. Keep that split.
 6. **No device identifiers or personal data on disk.** Nothing read by a human
