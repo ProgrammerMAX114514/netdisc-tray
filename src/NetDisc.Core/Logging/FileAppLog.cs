@@ -52,15 +52,14 @@ public sealed class FileAppLog : IAppLog, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             CloseWriter();
         }
 
@@ -69,15 +68,29 @@ public sealed class FileAppLog : IAppLog, IDisposable
 
     private void Write(string level, string eventName, Exception? exception, (string Key, object? Value)[] fields)
     {
-        if (_disposed)
-        {
-            return;
-        }
+        string line;
 
-        var line = BuildLine(level, eventName, exception, fields);
+        try
+        {
+            line = BuildLine(level, eventName, exception, fields);
+        }
+        catch (Exception buildException) when (buildException is not OutOfMemoryException)
+        {
+            // BuildLine has its own fallback; this outer guard keeps the
+            // never-throws contract if that fallback fails as well.
+            line = BuildEmergencyLine(level, eventName, buildException);
+        }
 
         lock (_gate)
         {
+            // The disposed flag and the writer are guarded by the same lock, so
+            // a write that was formatting fields when Dispose ran cannot open
+            // the log again after it was closed.
+            if (_disposed)
+            {
+                return;
+            }
+
             try
             {
                 EnsureWriter();
@@ -85,11 +98,7 @@ public sealed class FileAppLog : IAppLog, IDisposable
                 _writer.Flush();
                 _bytesWritten += Utf8WithoutBom.GetByteCount(line) + Utf8WithoutBom.GetByteCount(_writer.NewLine);
             }
-            catch (IOException)
-            {
-                CloseWriter();
-            }
-            catch (UnauthorizedAccessException)
+            catch (Exception writeException) when (writeException is not OutOfMemoryException)
             {
                 CloseWriter();
             }
@@ -102,35 +111,68 @@ public sealed class FileAppLog : IAppLog, IDisposable
         Exception? exception,
         (string Key, object? Value)[] fields)
     {
-        var builder = new StringBuilder(160);
+        try
+        {
+            var builder = new StringBuilder(160);
+            builder.Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture));
+            builder.Append(' ').Append(Sanitize(level));
+            builder.Append(' ').Append(Sanitize(eventName));
+
+            if (fields is not null)
+            {
+                foreach (var (key, value) in fields)
+                {
+                    builder.Append(' ').Append(Sanitize(key)).Append('=').Append(Sanitize(FormatValue(value)));
+                }
+            }
+
+            if (exception is not null)
+            {
+                // Exception messages routinely embed absolute paths, and a path can
+                // contain the user name. Record the code-defined type name and the
+                // HRESULT only; the free-form message stays out of the log.
+                builder.Append(" exception=").Append(Sanitize(exception.GetType().Name));
+                builder.Append(" hresult=0x").Append(exception.HResult.ToString("X8", CultureInfo.InvariantCulture));
+            }
+
+            return builder.ToString();
+        }
+        catch (Exception formatException) when (formatException is not OutOfMemoryException)
+        {
+            return BuildEmergencyLine(level, eventName, formatException);
+        }
+    }
+
+    private static string BuildEmergencyLine(string level, string eventName, Exception? error = null)
+    {
+        var builder = new StringBuilder(120);
         builder.Append(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture));
-        builder.Append(' ').Append(level);
+        builder.Append(' ').Append(Sanitize(level));
         builder.Append(' ').Append(Sanitize(eventName));
-
-        foreach (var (key, value) in fields)
-        {
-            builder.Append(' ').Append(Sanitize(key)).Append('=').Append(Sanitize(FormatValue(value)));
-        }
-
-        if (exception is not null)
-        {
-            // Exception messages routinely embed absolute paths, and a path can
-            // contain the user name. Record the code-defined type name and the
-            // HRESULT only; the free-form message stays out of the log.
-            builder.Append(" exception=").Append(Sanitize(exception.GetType().Name));
-            builder.Append(" hresult=0x").Append(exception.HResult.ToString("X8", CultureInfo.InvariantCulture));
-        }
-
+        builder.Append(" format_error=").Append(Sanitize(error?.GetType().Name ?? "unknown"));
         return builder.ToString();
     }
 
-    private static string FormatValue(object? value) => value switch
+    private static string FormatValue(object? value)
     {
-        null => "null",
-        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-        bool flag => flag ? "true" : "false",
-        _ => value.ToString() ?? "null",
-    };
+        try
+        {
+            return value switch
+            {
+                null => "null",
+                IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                bool flag => flag ? "true" : "false",
+                _ => value.ToString() ?? "null",
+            };
+        }
+        catch (Exception formatException) when (formatException is not OutOfMemoryException)
+        {
+            // A hostile or buggy ToString must not lose the event or take the
+            // caller down. The fixed token keeps the value and any exception
+            // message out of the log.
+            return "<unformattable>";
+        }
+    }
 
     /// <summary>
     /// Keeps a field value inside a single <c>key=value</c> token. Whitespace,
@@ -232,30 +274,29 @@ public sealed class FileAppLog : IAppLog, IDisposable
 
             File.Move(path, archive, overwrite: true);
         }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
         }
     }
 
     private void CloseWriter()
     {
-        if (_writer is null)
+        var writer = _writer;
+
+        if (writer is null)
         {
             return;
         }
 
+        _writer = null;
+
         try
         {
-            _writer.Dispose();
+            writer.Dispose();
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
         }
-
-        _writer = null;
     }
 
     private void TryDeleteExpiredFiles()
@@ -277,10 +318,7 @@ public sealed class FileAppLog : IAppLog, IDisposable
                 }
             }
         }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
         }
     }

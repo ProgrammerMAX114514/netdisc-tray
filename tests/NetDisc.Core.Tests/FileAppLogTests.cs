@@ -126,11 +126,151 @@ public sealed class FileAppLogTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task WriteThatStartedBeforeDisposeDoesNotReopenTheLog()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        using var log = new FileAppLog(_directory);
+
+        var write = Task.Run(() =>
+            log.LogInfo("test.race", ("value", new GatedFormattable(entered, release))));
+
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+
+        log.Dispose();
+        release.Set();
+
+        await write;
+
+        // Dispose ran while the writer was still formatting fields. The writer
+        // must observe _disposed under the gate and leave the log closed.
+        Assert.Empty(GetLogFiles());
+
+        log.LogInfo("test.after_dispose");
+        Assert.Empty(GetLogFiles());
+    }
+
+    [Fact]
+    public async Task ConcurrentWritesAndDisposeNeverThrow()
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            var log = new FileAppLog(_directory);
+            using var start = new ManualResetEventSlim(false);
+            var firstWrite = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var writers = Enumerable.Range(0, 4)
+                .Select(worker => Task.Run(() =>
+                {
+                    start.Wait();
+                    for (var index = 0; index < 200; index++)
+                    {
+                        log.LogInfo("test.concurrent", ("worker", worker), ("index", index));
+                        firstWrite.TrySetResult(true);
+                    }
+                }))
+                .ToArray();
+
+            start.Set();
+            await firstWrite.Task;
+            log.Dispose();
+            await Task.WhenAll(writers);
+            log.Dispose();
+        }
+
+        foreach (var path in GetLogFiles())
+        {
+            foreach (var line in File.ReadAllLines(path))
+            {
+                Assert.Contains(" test.concurrent ", line);
+            }
+        }
+    }
+
+    [Fact]
+    public void UnformattableFieldValuesAreReplacedWithoutLosingTheEvent()
+    {
+        using (var log = new FileAppLog(_directory))
+        {
+            log.LogInfo(
+                "test.bad_values",
+                ("formattable", new ThrowingFormattable()),
+                ("after", "kept"),
+                ("plain", new ThrowingToString()));
+        }
+
+        var content = ReadSingleLog();
+        Assert.Contains(" test.bad_values ", content);
+        Assert.Contains(" formattable=<unformattable>", content);
+        Assert.Contains(" after=kept", content);
+        Assert.Contains(" plain=<unformattable>", content);
+        Assert.DoesNotContain("secret", content);
+        Assert.DoesNotContain("alice", content);
+    }
+
+    [Fact]
+    public void NullFieldArrayIsTolerated()
+    {
+        using (var log = new FileAppLog(_directory))
+        {
+            log.LogInfo("test.null_fields", null!);
+        }
+
+        Assert.Contains(" test.null_fields", ReadSingleLog());
+    }
+
+    [Fact]
+    public void WriteFailuresOutsideIoAreSwallowed()
+    {
+        var invalidDirectory = _directory + "\u0000invalid";
+
+        using (var log = new FileAppLog(invalidDirectory))
+        {
+            log.LogInfo("test.invalid_path", ("value", 1));
+        }
+
+        Assert.False(Directory.Exists(invalidDirectory));
+    }
+
+    private sealed class GatedFormattable : IFormattable
+    {
+        private readonly ManualResetEventSlim _entered;
+        private readonly ManualResetEventSlim _release;
+
+        public GatedFormattable(ManualResetEventSlim entered, ManualResetEventSlim release)
+        {
+            _entered = entered;
+            _release = release;
+        }
+
+        public string ToString(string? format, IFormatProvider? formatProvider)
+        {
+            _entered.Set();
+            _release.Wait(TimeSpan.FromSeconds(10));
+            return "released";
+        }
+    }
+
+    private sealed class ThrowingFormattable : IFormattable
+    {
+        public string ToString(string? format, IFormatProvider? formatProvider) =>
+            throw new InvalidOperationException("secret alice path");
+    }
+
+    private sealed class ThrowingToString
+    {
+        public override string ToString() =>
+            throw new InvalidOperationException("secret alice path");
+    }
+
     private string ReadSingleLog()
     {
-        var path = Assert.Single(Directory.GetFiles(_directory, "netdisc-*.log"));
+        var path = Assert.Single(GetLogFiles());
         return File.ReadAllText(path);
     }
+
+    private string[] GetLogFiles() =>
+        Directory.Exists(_directory) ? Directory.GetFiles(_directory, "netdisc-*.log") : [];
 
     public void Dispose()
     {
