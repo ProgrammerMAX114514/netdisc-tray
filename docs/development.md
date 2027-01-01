@@ -10,7 +10,7 @@
 ## Commands
 
 ```
-dotnet restore NetDisc.slnx
+dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
@@ -23,6 +23,11 @@ The publish defaults in `NetDisc.App.csproj` produce a framework-dependent
 single file of about 0.6 MB; the target machine needs the .NET 10 Desktop
 Runtime. Add `-p:SelfContained=true` to the publish line for the roughly 103 MB
 build that carries the runtime.
+
+Restore runs in locked mode against the committed `packages.lock.json` files (see
+[Packages and lock files](#packages-and-lock-files)). After changing a package
+reference, regenerate the lock files with
+`dotnet restore NetDisc.slnx --force-evaluate` and commit them with the change.
 
 Warnings are errors: `TreatWarningsAsErrors` is set in `Directory.Build.props`,
 so analyzer findings fail the build locally as well as in CI. Do not lower the
@@ -139,23 +144,44 @@ to satellite resources stays mechanical.
 
 ## Actions versions
 
-Workflows reference the current major line of each action. Hosted runners have
-retired Node.js 20, so the minimum supported majors are `checkout` v5,
-`setup-dotnet` v6, `cache` v6, `upload-artifact` v7 and `setup-python` v7.
-Raising a major is a separate `ci:` change, and the run must be annotation free
-afterwards:
+Every `uses:` line pins a full commit SHA and records the release version in a
+trailing comment (for example `actions/checkout@<sha> # v7.0.1`). Hosted runners
+have retired Node.js 20, so the minimum supported majors are `checkout` v5,
+`setup-dotnet` v6, `cache` v6, `upload-artifact` v7, `download-artifact` v7 and
+`setup-python` v7; the release workflow uses `softprops/action-gh-release`
+v3.1.1 to create the GitHub release. Dependabot is disabled because its commits
+cannot carry a GPG signature, so pins are updated by hand:
+
+1. Resolve an exact release tag to its commit in the action repository:
+   `gh api repos/<owner>/<repo>/git/ref/tags/<version>`. If the object type is
+   `tag`, peel it with `git/tags/<sha>`. Use the commit SHA, not the tag object,
+   and prefer a released `vX.Y.Z` over a moving major tag.
+2. Update every matching `uses:` line in both workflows and the trailing version
+   comment.
+3. Run the workflow and confirm the run is annotation free (CI on the pull
+   request for `ci.yml`; a `release.yml` change is exercised by the next
+   release), then record the new SHA and version in the pull request:
 
 ```
 gh api repos/<owner>/<repo>/actions/runs/<run-id>/jobs --jq '.jobs[] | "\(.id) \(.name)"'
 gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message'
 ```
 
-Commit SHA pins are not used. Dependabot is disabled because its commits cannot
-carry a GPG signature, so a SHA pin would decay without any update path; a major
-tag keeps patch releases flowing while staying reviewable in the diff.
+## Packages and lock files
 
-The release workflow additionally uses `action-gh-release` v3 to create the
-GitHub release.
+`Directory.Build.props` enables `RestorePackagesWithLockFile`, so every project
+commits a `packages.lock.json` with its resolved graph and content hashes.
+`NuGet.config` clears inherited package sources and keeps only nuget.org, so a
+machine-level feed cannot change what a restore resolves. Local and CI restores
+use `--locked-mode`: a lock file that no longer matches the project files fails
+the restore instead of resolving newer versions silently.
+
+To add or upgrade a package:
+
+1. Change the version in the project file (or add the `PackageReference`).
+2. Run `dotnet restore NetDisc.slnx --force-evaluate` to rewrite the lock files.
+3. Review the lock file diff (direct version, transitive dependencies and content
+   hashes) and commit it with the project change.
 
 ## Diagnostics
 
@@ -224,6 +250,7 @@ decoration. Where each piece lives:
 | Issue forms | `.github/ISSUE_TEMPLATE/*.yml`, with `config.yml` holding the contact links and `blank_issues_enabled` |
 | Release note categories | `.github/release.yml`, keyed on pull request labels |
 | Release notes per tag | `.github/release-notes/<tag>.md`, optional |
+| Package sources and lock files | `NuGet.config` (nuget.org only) and `**/packages.lock.json` |
 | Release workflow | `.github/workflows/release.yml` (manual `workflow_dispatch` from `main` with an existing signed tag) |
 | Release signing key | `.github/keys/release-signing-key.asc` and `.github/keys/release-signing-key.fingerprint` |
 | Tag protection and release approval | tag rulesets (owner-only creation, no update or deletion) and the `release` environment (reviewer `BuddyPRReviewer`, self-review prevented, `main` only, `VT_API_KEY` environment secret) |
@@ -240,9 +267,10 @@ Two rules that break silently:
 
 Dependabot is deliberately not enabled. Its pull requests are authored by
 GitHub, so their commits carry no GPG signature, while this repository requires
-one on every commit it does not create itself. Action versions are therefore
-maintained by hand; the minimum majors are recorded under
-[Actions versions](#actions-versions).
+one on every commit it does not create itself. Action pins and package lock files
+are therefore maintained by hand; the procedures are under
+[Actions versions](#actions-versions) and
+[Packages and lock files](#packages-and-lock-files).
 
 GitHub also enables code scanning through CodeQL's default setup on public
 repositories. That check sits outside branch protection, so it informs but does

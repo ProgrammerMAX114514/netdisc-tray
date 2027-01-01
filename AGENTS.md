@@ -116,7 +116,7 @@ prerequisite, and the selftest is a read-only check that must exit 0 rather than
 gate:
 
 ```
-dotnet restore NetDisc.slnx
+dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
@@ -124,6 +124,11 @@ python tools/text_hygiene.py
 python -m unittest discover -s tests -p "test_*.py"
 dotnet run --project tools/NetDisc.Selftest -c Release    # read-only, exit 0
 ```
+
+Restore is locked by the committed `packages.lock.json` files; after changing a
+`PackageReference`, run `dotnet restore NetDisc.slnx --force-evaluate` and commit
+the lock file. Workflow actions are pinned to full commit SHAs (see
+`docs/development.md`).
 
 Report the numbers you actually observed, with the command that produced each.
 A test count carried over from another branch is a factual error, and reviews are

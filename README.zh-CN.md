@@ -122,7 +122,7 @@ NetDiscTray.exe --allow-remote       # 启动托盘，允许在远程会话中�
 ## 构建
 
 ```
-dotnet restore NetDisc.slnx
+dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```

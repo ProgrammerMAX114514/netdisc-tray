@@ -9,7 +9,7 @@
 ## 命令
 
 ```
-dotnet restore NetDisc.slnx
+dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
 dotnet format NetDisc.slnx --verify-no-changes
@@ -21,6 +21,10 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publis
 `NetDisc.App.csproj` 的发布默认值生成依赖框架的单文件，约 0.6 MB；目标机器需要
 .NET 10 Desktop Runtime。在发布命令后追加 `-p:SelfContained=true` 得到携带运行时
 的约 103 MB 构建。
+
+还原对已提交的 `packages.lock.json` 使用锁定模式（见[包与锁文件](#包与锁文件)）。
+修改包引用后运行 `dotnet restore NetDisc.slnx --force-evaluate` 重新生成锁文件，并与
+改动一起提交。
 
 警告即错误：`Directory.Build.props` 设置了 `TreatWarningsAsErrors`，分析器告警在
 本地与 CI 都会让构建失败。不要为通过检查而降低分析级别；修掉告警，或在最小范围
@@ -113,21 +117,38 @@ python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 
 ## Action 版本
 
-工作流引用各 action 的当前主版本线。托管运行器已退役 Node.js 20，因此最低支持的
+每条 `uses:` 都把 Action 固定到完整 commit SHA，并在行尾注释记录发布版本（例如
+`actions/checkout@<sha> # v7.0.1`）。托管运行器已退役 Node.js 20，因此最低支持的
 主版本为 `checkout` v5、`setup-dotnet` v6、`cache` v6、`upload-artifact` v7、
-`setup-python` v7。升级主版本必须单独走 `ci:` 变更，且升级后的运行不得再产生
-注解：
+`download-artifact` v7、`setup-python` v7；发布工作流使用
+`softprops/action-gh-release` v3.1.1 创建 GitHub Release。仓库禁用了 Dependabot
+（其提交无法附带 GPG 签名），因此固定版本靠手工更新：
+
+1. 在 Action 仓库把精确的发布标签解析为提交：
+   `gh api repos/<owner>/<repo>/git/ref/tags/<version>`；若对象类型是 `tag`，再用
+   `git/tags/<sha>` 解引用。使用 commit SHA 而不是标签对象，并优先选择已发布的
+   `vX.Y.Z`，不要跟踪会移动的主版本标签。
+2. 更新两个工作流中所有对应的 `uses:` 行与行尾版本注释。
+3. 运行工作流并确认没有注解（`ci.yml` 由拉取请求上的 CI 运行；`release.yml` 的修改
+   由下一次发布验证），然后在拉取请求中记录新的 SHA 与版本：
 
 ```
 gh api repos/<owner>/<repo>/actions/runs/<run-id>/jobs --jq '.jobs[] | "\(.id) \(.name)"'
 gh api repos/<owner>/<repo>/check-runs/<job-id>/annotations --jq '.[] | .message'
 ```
 
-不使用 commit SHA 固定。仓库禁用了 Dependabot（其提交无法附带 GPG 签名），SHA 固定
-只会随时间腐化而没有更新通道；主版本标签既能让补丁版本持续进入，又能在 diff 中
-接受审核。
+## 包与锁文件
 
-发布工作流另外使用 `action-gh-release` v3 创建 GitHub Release。
+`Directory.Build.props` 启用 `RestorePackagesWithLockFile`，因此每个项目提交
+`packages.lock.json`（解析后的依赖图与内容哈希）。`NuGet.config` 清空继承的包源，
+只保留 nuget.org，机器级源无法改变还原结果。本地与 CI 还原都使用 `--locked-mode`：
+锁文件与项目文件不一致时还原失败，而不是静默解析到新版本。
+
+添加或升级包：
+
+1. 修改项目文件中的版本（或新增 `PackageReference`）。
+2. 运行 `dotnet restore NetDisc.slnx --force-evaluate` 重写锁文件。
+3. 审核锁文件 diff（直接版本、传递依赖与内容哈希），与项目改动一起提交。
 
 ## 诊断
 
@@ -189,6 +210,7 @@ BUILTIN\Users 读取与执行权限，因此自检无需提权。两行末尾都
 | Issue 表单 | `.github/ISSUE_TEMPLATE/*.yml`，其中 `config.yml` 管外链与 `blank_issues_enabled` |
 | 发布说明分类 | `.github/release.yml`，按拉取请求标签分组 |
 | 每个标签的发布说明 | `.github/release-notes/<tag>.md`，可选 |
+| 包源与锁文件 | `NuGet.config`（仅 nuget.org）与 `**/packages.lock.json` |
 | 发布工作流 | `.github/workflows/release.yml`（从 `main` 手动 `workflow_dispatch`，输入已有签名标签） |
 | 发布签名公钥 | `.github/keys/release-signing-key.asc` 与 `.github/keys/release-signing-key.fingerprint` |
 | 标签保护与发布审批 | 标签规则集（仅所有者可创建，禁更新/删除）与 `release` environment（审核人 `BuddyPRReviewer`、禁自审、仅 `main`、`VT_API_KEY` environment secret） |
@@ -200,7 +222,7 @@ BUILTIN\Users 读取与执行权限，因此自检无需提权。两行末尾都
 - 表单或发布说明分类引用了不存在的标签时，功能照常，但标签永远不会被打上。新增这类文件时先把标签建好。
 - 每个页面都有 `.zh-CN.md` 对应版本。只改一半属于缺陷，不能算作后续任务。
 
-Dependabot 是刻意不启用的：它创建的拉取请求由 GitHub 署名，提交无法带 GPG 签名，而本仓库要求所有非 GitHub 自身创建的提交都必须有签名。因此 Action 版本靠手工维护，最低主版本记录在「[Action 版本](#action-版本)」一节。
+Dependabot 是刻意不启用的：它创建的拉取请求由 GitHub 署名，提交无法带 GPG 签名，而本仓库要求所有非 GitHub 自身创建的提交都必须有签名。因此 Action 固定版本与包锁文件靠手工维护，流程见「[Action 版本](#action-版本)」与「[包与锁文件](#包与锁文件)」两节。
 
 GitHub 还会在公开仓库上自动启用 CodeQL 默认扫描。该检查不在分支保护内，只提示、不阻断。是否保留属于待决事项，不是既定设计。
 
