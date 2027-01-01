@@ -2,9 +2,12 @@
 
 ## Prerequisites
 
-- .NET SDK 10.0.401, pinned by `global.json` with `rollForward: latestPatch`.
-  A different major version is a hard error rather than a silent switch, because
-  analyzer and formatter output must match CI.
+- .NET SDK 10.0.401, pinned exactly by `global.json` (`rollForward: disable`).
+  Another SDK version is a hard error rather than a silent switch, because the
+  SDK bundle selects implicit packages such as `Microsoft.NET.ILLink.Tasks`, and
+  analyzer and formatter output must match CI. To move to another patch, install
+  it, update `global.json`, run `dotnet restore NetDisc.slnx --force-evaluate`,
+  and commit the regenerated lock files in the same change.
 - Python 3.13 for the text hygiene gate. Any 3.9+ interpreter works.
 
 ## Commands

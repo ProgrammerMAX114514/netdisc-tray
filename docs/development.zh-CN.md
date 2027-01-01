@@ -2,8 +2,11 @@
 
 ## 前置条件
 
-- .NET SDK 10.0.401，由 `global.json` 固定，`rollForward: latestPatch`。大版本不符
-  会直接报错而不是静默切换，因为分析器与格式化器的输出必须与 CI 一致。
+- .NET SDK 10.0.401，由 `global.json` 精确固定（`rollForward: disable`）。其他版本
+  会直接报错而不是静默切换，因为 SDK 包会决定 `Microsoft.NET.ILLink.Tasks` 等隐式
+  包的版本，且分析器与格式化器的输出必须与 CI 一致。要换到其他补丁版本，先安装该
+  版本，修改 `global.json`，运行 `dotnet restore NetDisc.slnx --force-evaluate`，并在
+  同一改动中提交重新生成的锁文件。
 - Python 3.13，用于文本卫生检查。3.9 以上均可。
 
 ## 命令
