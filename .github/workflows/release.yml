@@ -122,25 +122,66 @@ jobs:
           $fingerprint = (Get-Content -LiteralPath $fingerprintFile -Raw).Trim().ToUpperInvariant()
           if ($fingerprint -notmatch '^[0-9A-F]{40}$') { throw "Invalid release fingerprint file." }
 
+          # Prefer a native Win32 gpg. The gpg.exe shipped under Git's
+          # usr\bin is an MSYS2 build: it reads GNUPGHOME and file arguments
+          # as POSIX paths, so a Windows path such as C:\... breaks its
+          # keyring setup. When only that build is available it is used with
+          # paths converted by cygpath.
           $gpg = $null
-          foreach ($candidate in @(
-            'C:\Program Files\Git\usr\bin\gpg.exe',
-            'C:\Program Files\Git\mingw64\bin\gpg.exe'
-          )) {
+          $gpgIsMsys = $false
+          $nativeCandidates = @()
+          if ($env:ProgramFiles) { $nativeCandidates += (Join-Path $env:ProgramFiles 'GnuPG\bin\gpg.exe') }
+          if (${env:ProgramFiles(x86)}) { $nativeCandidates += (Join-Path ${env:ProgramFiles(x86)} 'GnuPG\bin\gpg.exe') }
+          $nativeCandidates += 'C:\ProgramData\chocolatey\bin\gpg.exe'
+          foreach ($candidate in $nativeCandidates) {
             if (Test-Path -LiteralPath $candidate) { $gpg = $candidate; break }
           }
           if (-not $gpg) {
             $command = Get-Command gpg -ErrorAction SilentlyContinue
-            if ($command) { $gpg = $command.Source }
+            if ($command) {
+              $gpg = $command.Source
+              if ($gpg -match '(?i)[\\/]usr[\\/]bin[\\/]gpg\.exe$') { $gpgIsMsys = $true }
+            }
+          }
+          if (-not $gpg) {
+            foreach ($candidate in @(
+              'C:\Program Files\Git\usr\bin\gpg.exe',
+              'C:\Program Files\Git\mingw64\bin\gpg.exe'
+            )) {
+              if (Test-Path -LiteralPath $candidate) {
+                $gpg = $candidate
+                $gpgIsMsys = $candidate -match '(?i)[\\/]usr[\\/]bin[\\/]gpg\.exe$'
+                break
+              }
+            }
           }
           if (-not $gpg) { throw "gpg was not found on the runner." }
 
           $gnupgHome = Join-Path $env:RUNNER_TEMP ("gnupg-release-" + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $gnupgHome -Force | Out-Null
+          $keyPath = (Resolve-Path -LiteralPath $keyFile).Path
+          $gpgHomeArg = $gnupgHome
+          $gpgKeyArg = $keyPath
+          if ($gpgIsMsys) {
+            $cygpath = Join-Path (Split-Path -Parent $gpg) 'cygpath.exe'
+            if (-not (Test-Path -LiteralPath $cygpath)) {
+              throw "cygpath was not found next to the MSYS gpg at $gpg."
+            }
+            $gpgHomeArg = (& $cygpath -u $gnupgHome).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $gpgHomeArg.StartsWith('/')) {
+              throw "Converting the GnuPG home to a POSIX path failed."
+            }
+            $gpgKeyArg = (& $cygpath -u $keyPath).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $gpgKeyArg.StartsWith('/')) {
+              throw "Converting the public key path to a POSIX path failed."
+            }
+          }
+          Write-Host "using gpg: $gpg"
+
           $previousGnupgHome = $env:GNUPGHOME
           try {
-            $env:GNUPGHOME = $gnupgHome
-            & $gpg --batch --quiet --import $keyFile
+            $env:GNUPGHOME = $gpgHomeArg
+            & $gpg --batch --quiet --import $gpgKeyArg
             if ($LASTEXITCODE -ne 0) { throw "Importing the release public key failed." }
 
             $verifyOutput = & git -c "gpg.program=$gpg" verify-tag --raw $tagRef 2>&1
