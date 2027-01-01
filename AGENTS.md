@@ -180,7 +180,7 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Adapters/WindowsAdapterCatalog.cs` | `NetworkInterface` plus WMI, merged |
 | `src/NetDisc.Core/Autostart/` | Executable path allow-list, `ITaskScheduler`/COM `WindowsTaskScheduler`, `AutostartManager` |
 | `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
-| `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, hard timeout |
+| `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, bounded streams, deadline and kill-drain timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal` (atomic write, strict validation, read-only `Inspect`), `LegacyJournalMigrator` |
 | `src/NetDisc.Core/Storage/` | `ProtectedStorageLayout` policy/validation, `WindowsStorageSecurity` ACL/label creation and readback, `PathSafety` reparse-point checks |
 | `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `WindowsSessionProbe`, rollback |

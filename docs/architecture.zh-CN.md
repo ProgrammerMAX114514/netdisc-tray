@@ -98,7 +98,10 @@ WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `N
 
 两个工具都以系统目录（通常为 `%SystemRoot%\System32`）下的绝对路径启动，
 `ProcessRunner` 始终把该目录设为子进程的工作目录，并拒绝相对路径或裸文件名启动
-请求，因此工作目录与搜索路径都无法重定向提权进程运行的工具。
+请求，因此工作目录与搜索路径都无法重定向提权进程运行的工具。它的输出捕获是限额的：
+两条管道被增量排空，每条流只保留前 4,096 个字符。同一个截止时间覆盖启动子进程、等待、
+终止与排空管道；终止后管道另有 2 秒排空窗口，超时则取消读取并关闭流，使残留的后代
+进程或失败的终止都无法无限阻塞调用。
 
 结果分类：`Succeeded`、`AlreadyInDesiredState`、`AdapterNotFound`、`NameRejected`、
 `StateNotObserved`、`TimedOut`、`CommandFailed`。不解析 netsh 与 pnputil 的本地化
