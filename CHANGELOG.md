@@ -80,6 +80,14 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   or invalid allowlists fail closed, and the Markdown summary escapes table
   separators and newlines. `tests/test_vt_scan.py` covers these paths and runs
   in the `Text hygiene` CI job.
+- Every workflow action is pinned to a full commit SHA with its release version
+  in a trailing comment, and every project commits a `packages.lock.json`
+  generated with `RestorePackagesWithLockFile`. `NuGet.config` limits restore to
+  nuget.org, and local and CI restores run with `--locked-mode`, so project
+  files and resolved packages cannot drift apart unreviewed. `global.json` pins
+  SDK 10.0.401 exactly (`rollForward: disable`), so SDK-selected implicit
+  packages such as `Microsoft.NET.ILLink.Tasks` resolve to the same version
+  locally and on the runner.
 - Release publishing is started only by `workflow_dispatch` from `main` with an
   existing signed version tag. The workflow verifies the annotated tag with the
   repository public key and pinned fingerprint, requires the tag commit to be an

@@ -16,6 +16,10 @@
     <Product>NetDisc Tray</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Every project records its resolved package graph in packages.lock.json.
+         CI restores with locked mode, so an unreviewed transitive update is a
+         restore failure instead of a silent change. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
 </Project>
