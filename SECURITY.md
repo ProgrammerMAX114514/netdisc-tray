@@ -46,7 +46,11 @@ Both tools are started by absolute path under the system directory (normally
 `%SystemRoot%\System32`), and `ProcessRunner` launches every child with that
 directory as its working directory and rejects a relative or bare executable
 name. The working directory and the search path therefore cannot redirect a tool
-the elevated process runs.
+the elevated process runs. Output capture is bounded to 4,096 characters per
+stream while both pipes are still drained, and one deadline covers start, wait,
+kill and drain; after a kill the pipes get a two-second drain window before the
+readers are cancelled and the streams closed, so a hanging child, a lingering
+descendant or a failing kill cannot block the switcher indefinitely.
 
 State and logs live under `%ProgramData%\NetDiscTray` (the journal is
 `state.json`, logs are under `logs`). Before anything is written the tray

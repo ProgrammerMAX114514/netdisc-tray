@@ -134,6 +134,12 @@ Both tools are started by absolute path under the system directory (normally
 `%SystemRoot%\System32`), and `ProcessRunner` launches every child with that
 directory as its working directory and rejects a relative or bare executable
 name, so the working directory and search path cannot redirect an elevated tool.
+Its output capture is bounded: both pipes are drained incrementally and only the
+first 4,096 characters per stream are kept. One deadline covers starting the
+child, waiting for it, killing it and draining the pipes; after a kill the pipes
+get a two-second drain window, after which the readers are cancelled and the
+streams closed so a lingering descendant or a failed kill cannot keep the call
+blocked.
 
 Outcomes: `Succeeded`, `AlreadyInDesiredState`, `AdapterNotFound`, `NameRejected`,
 `StateNotObserved`, `TimedOut`, `CommandFailed`. Localized `netsh` and `pnputil`

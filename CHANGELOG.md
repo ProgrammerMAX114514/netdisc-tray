@@ -22,6 +22,13 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ### Fixed
 
+- `ProcessRunner` drains both output pipes incrementally and keeps only the
+  first 4,096 characters per stream instead of reading them to the end into
+  memory. One deadline covers starting the child, waiting, killing and draining;
+  after a kill the pipes get a two-second drain window, after which the readers
+  are cancelled, both streams are closed and the call returns `TimedOut` with
+  the captured prefix, so a lingering descendant or a failed kill cannot block
+  the switching path indefinitely.
 - Adapter enablement is three-valued (enabled, disabled, unknown) and each
   enumeration reports completeness. A missing WMI device row, a null
   `NetEnabled`, a failed WMI query or a partial read is unknown instead of
