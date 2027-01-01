@@ -249,13 +249,20 @@ Expected:
 
 ### TC-12 The log holds no personal data
 
-Steps: open the newest file in `%PROGRAMDATA%\NetDiscTray\logs` after TC-05 and
-TC-07.
+Steps: open the newest file in `%PROGRAMDATA%\NetDiscTray\logs` after TC-05,
+TC-07 and TC-24.
 
-Expected: timestamps and event names, plus the fields each event carries:
-adapter counts, connection names, the requested state, outcomes, exit codes and
-detail strings. Classification reasons appear in the diagnostic report, not the
-log. No MAC address, SSID, IP address, host name or user name.
+Expected: each line is a timestamp, a level, an event name and zero or more
+`key=value` tokens separated by single spaces. Fields are the ones each event
+carries: adapter counts, connection names, the requested state, outcomes, exit
+codes and detail strings. Classification reasons appear in the diagnostic report,
+not the log. No MAC address, SSID, IP address, host name, user name or absolute
+path appears. A failed shell start logs `shell.open_failed` with a `target`
+field naming only the kind (`log_folder` or `about_link`), never the path. An
+exception is logged as `exception=<type>` and `hresult=0x<hex>` only; no
+`message=` field is written. Within a field name or value, control characters,
+CR, LF, TAB, spaces, `=` and quotes are replaced by `_`, so a connection name or
+other field content cannot inject a field or start a new line.
 
 ### TC-13 Not every failure can be produced by hand
 

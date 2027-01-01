@@ -64,6 +64,74 @@ public sealed class FileAppLogTests : IDisposable
         Assert.NotEqual(0xEF, firstBytes[0]);
     }
 
+    [Fact]
+    public void LogsOnlyAnExceptionsTypeAndHResult()
+    {
+        var exception = new FileNotFoundException(
+            @"Could not find file 'C:\Users\alice\AppData\Local\NetDiscTray\state.json' for alice.",
+            @"C:\Users\alice\AppData\Local\NetDiscTray\state.json");
+
+        using (var log = new FileAppLog(_directory))
+        {
+            log.LogError("test.failed", exception, ("reason", "x"));
+        }
+
+        var content = ReadSingleLog();
+        Assert.Contains(" exception=FileNotFoundException", content);
+        Assert.Contains(" hresult=0x80070002", content);
+        Assert.DoesNotContain("message=", content);
+        Assert.DoesNotContain("alice", content);
+        Assert.DoesNotContain("Users", content);
+        Assert.DoesNotContain("state.json", content);
+        Assert.DoesNotContain("Could not find", content);
+    }
+
+    [Fact]
+    public void SanitizesEventNamesKeysAndValuesAgainstInjection()
+    {
+        using (var log = new FileAppLog(_directory))
+        {
+            log.LogInfo(
+                "test.\r\ninject event=1",
+                ("bad key=1", "value with space"),
+                ("name", "line1\r\nline2\tend"),
+                ("quotes", "\"double\" and 'single'"),
+                ("control", "a\u0001b\u007Fc\u202Ed\u2028e"),
+                ("empty", string.Empty),
+                ("equals", "a=b"),
+                ("localized", "\u4EE5\u592A\u7F51"));
+        }
+
+        var content = ReadSingleLog();
+        var body = content.TrimEnd('\r', '\n');
+        Assert.DoesNotContain('\r', body);
+        Assert.DoesNotContain('\n', body);
+        Assert.All(body, character => Assert.False(char.IsControl(character)));
+
+        var tokens = body.Split(' ');
+        Assert.Equal(10, tokens.Length);
+        Assert.Equal("INFO", tokens[1]);
+        Assert.Equal("test.__inject_event_1", tokens[2]);
+        Assert.Equal("bad_key_1=value_with_space", tokens[3]);
+        Assert.Equal("name=line1__line2_end", tokens[4]);
+        Assert.Equal("quotes=_double__and__single_", tokens[5]);
+        Assert.Equal("control=a_b_c_d_e", tokens[6]);
+        Assert.Equal("empty=-", tokens[7]);
+        Assert.Equal("equals=a_b", tokens[8]);
+        Assert.Equal("localized=\u4EE5\u592A\u7F51", tokens[9]);
+
+        foreach (var token in tokens.Skip(3))
+        {
+            Assert.Equal(1, token.Count(character => character == '='));
+        }
+    }
+
+    private string ReadSingleLog()
+    {
+        var path = Assert.Single(Directory.GetFiles(_directory, "netdisc-*.log"));
+        return File.ReadAllText(path);
+    }
+
     public void Dispose()
     {
         try

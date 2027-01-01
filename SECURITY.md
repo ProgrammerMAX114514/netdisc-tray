@@ -194,8 +194,12 @@ Intentional properties of the current code:
 - No network access, no telemetry, no auto-update, no crash upload.
 - The log stays under `%PROGRAMDATA%\NetDiscTray\logs`. It records timestamps and
   event names, plus the fields each event carries: adapter counts, connection
-  names, the requested state, outcomes, exit codes, detail strings and the log
-  folder path. It does not record a MAC address, SSID, IP address, host name or
+  names, the requested state, outcomes, exit codes and detail strings. An
+  exception is recorded by its type name and HRESULT only, never its message,
+  and a failed shell start names the target kind (`log_folder` or `about_link`)
+  rather than the path. Event names, keys and values replace control characters,
+  whitespace, `=` and quotes with `_`, so field content cannot forge a field or
+  a line. The log does not record a MAC address, SSID, IP address, host name or
   user name. Classification reasons appear in the diagnostic report, not the log.
 - A global mutex enforces one instance.
 - Binaries are unsigned today. Each release publishes `SHA256SUMS.txt` for the
