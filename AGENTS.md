@@ -78,9 +78,13 @@ makes a test pass.
    `FileAppLog` never throws, because logging must not take the process down.
    `StateJournal.Write` throws, because a switch must not proceed without a record
    of what to undo. Keep that split.
-6. **No device identifiers on disk.** Nothing read by a human or written to disk
-   may carry a MAC address, SSID, IP address, host name or user name. The log
-   records timestamps, event names and fields such as the adapter count. The
+6. **No device identifiers or personal data on disk.** Nothing read by a human
+   or written to disk may carry a MAC address, SSID, IP address, host name, user
+   name or a path under a user profile. The log records timestamps, event names
+   and fields such as the adapter count; an exception is recorded as its type
+   and HRESULT only (never its message), and a failed shell start names the
+   target kind (`log_folder`, `about_link`) rather than the path. Every log field
+   is sanitized: control characters, whitespace, `=` and quotes become `_`. The
    journal records the connection name, the interface id and the PnP device id,
    and stops there.
 7. **Processes are started in exactly two places, always with an argument list.**

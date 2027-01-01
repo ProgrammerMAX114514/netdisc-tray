@@ -104,6 +104,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   publishes through a pinned release action only after re-hashing the zip,
   `SHA256SUMS.txt` and release notes in a second `release`-environment job.
   `VT_API_KEY` lives only in that environment secret.
+- Log entries no longer carry exception messages: an exception is recorded by
+  its type name and HRESULT only, because a message can embed an absolute path
+  and with it a user name. A failed shell start records the target kind
+  (`log_folder` or `about_link`) instead of the path. Event names, keys and
+  values replace control characters, whitespace, `=` and quotes with `_`, so
+  field content cannot forge a field or a line.
 
 ## [0.1.0-beta] - 2026-12-20
 
