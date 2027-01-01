@@ -27,6 +27,10 @@
 # in the tag commit; otherwise a minimal body is generated. A "Full Changelog"
 # link is inserted after the "Package:" line. The zip contains the published
 # framework-dependent single file plus the license, notice and readme files.
+#
+# Actions are pinned to full commit SHAs with the release version in the trailing
+# comment, and the build restores with locked mode against the committed
+# packages.lock.json files.
 # =============================================================================
 name: Release
 
@@ -69,7 +73,7 @@ jobs:
           }
 
       - name: Check out main with full history and tags
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
@@ -235,26 +239,26 @@ jobs:
           "version=$env:VERIFIED_VERSION" >> $env:GITHUB_OUTPUT
 
       - name: Check out the verified commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.commit }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Install the pinned SDK
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.401'
 
       - name: Cache NuGet packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', '**/*.csproj') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', '**/*.csproj', '**/packages.lock.json') }}
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Restore
-        run: dotnet restore NetDisc.slnx
+        run: dotnet restore NetDisc.slnx --locked-mode
 
       - name: Build
         run: dotnet build NetDisc.slnx -c Release --no-restore
@@ -266,7 +270,7 @@ jobs:
 
       - name: Publish single file
         run: >
-          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release
+          dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore
           -o artifacts/publish
 
       # Refuse to publish when the tag, the declared version and the built
@@ -397,7 +401,7 @@ jobs:
           Get-Content artifacts\artifact-sha256.json
 
       - name: Upload the release artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
           path: |
@@ -427,19 +431,19 @@ jobs:
           }
 
       - name: Check out the reviewed tools from main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 1
           persist-credentials: false
 
       - name: Install Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
 
       - name: Download the release artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-artifacts
           path: artifacts
@@ -467,7 +471,7 @@ jobs:
 
       - name: Upload the VirusTotal report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: virustotal-report
           path: artifacts/vt-report.json
@@ -491,7 +495,7 @@ jobs:
           }
 
       - name: Download the release artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-artifacts
           path: artifacts
@@ -532,7 +536,7 @@ jobs:
           Write-Host "release files match the manifest; zip sha256: $zipHash"
 
       - name: Create the GitHub release
-        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ needs.build.outputs.version }}
           name: netdisc-tray ${{ needs.build.outputs.version }}
