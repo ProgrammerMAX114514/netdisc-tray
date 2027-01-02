@@ -172,8 +172,10 @@ The realistic failure modes are a wrong classification (an adapter disabled that
 should have been left alone), a switch that fails halfway, and a journal that
 cannot be written. The last two are handled: rollback restores the adapters
 already changed, and a journal that cannot be written stops the operation before
-any adapter is touched. Reading a journal validates it strictly first (at most
-1 MiB and 1024 entries, required fields and field limits); an invalid file is
+any adapter is touched, leaves the state connected, and reports
+`JournalWriteFailed` so the user can retry. Reading a journal validates it
+strictly first (at most 1 MiB and 1024 entries, required fields and field
+limits); an invalid file is
 quarantined by `Read`, while the read-only `Inspect` used by diagnostics leaves
 it in place. A wrong classification is not undone automatically: the journal
 records what was disabled, so `Reconnect` and the next start restore it, or the

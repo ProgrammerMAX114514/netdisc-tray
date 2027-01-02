@@ -72,7 +72,8 @@ WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `N
 
 1. 枚举网卡，取分类为物理且当前启用的集合，按枚举顺序处理。观测必须完整且每块
    入选网卡状态已知，否则请求在未触碰任何网卡前失败。
-2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线。
+2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线，什么都没
+   碰，状态回到 `Connected`，请求返回 `JournalWriteFailed` 供用户重试。
    在此之前，断网会先检查会话：远程桌面会话中请求返回 `RemoteSessionBlocked`、记
    `toggle.remote_session_blocked`，状态与所有网卡原样不动——禁用网卡会切断本该用来
    恢复它们的会话。检测通过 `ISessionProbe` 读取 `GetSystemMetrics(SM_REMOTESESSION)`，
