@@ -263,6 +263,11 @@ DACL and integrity label. A pre-created directory, junction, wrong owner, looser
 ACL or different label is refused with an error; the tray never takes the folder
 over, repairs its ACL or falls back to a user-writable path. Users read/execute
 is deliberate: the non-elevated selftest can read the journal and logs.
+Preparing the two directories and opening the log run at a contained startup
+boundary: an unexpected failure while preparing either directory or opening the
+log becomes a failure result, is shown in an error dialog unless `--autostart`
+was passed, and exits with code `2` instead of crashing before a tray icon
+appears.
 
 A journal left by earlier builds at `%LOCALAPPDATA%\NetDiscTray\state.json` is
 untrusted. `LegacyJournalMigrator` validates it with `StateJournal.Inspect`, writes

@@ -280,6 +280,9 @@ not mistake them for untested code:
 - A switch that fails after one adapter was already disabled, followed by
   rollback (`toggle.rollback_started`, `toggle.rollback_completed` or
   `toggle.rollback_incomplete`).
+- An unexpected failure while preparing the protected directories or opening
+  the log at startup: the process shows a startup error dialog (none with
+  `--autostart`) and exits with code `2` instead of crashing silently.
 
 Do not try to provoke these by editing the registry or the driver state.
 
@@ -671,6 +674,9 @@ Steps:
    an unelevated shell or by running
    `icacls "%PROGRAMDATA%\NetDiscTray" /grant *S-1-5-32-545:(OI)(CI)M`), then start
    the tray. Restore the snapshot afterwards.
+6. Repeat step 4, but start the executable with `--autostart` (the flag the
+   logon task passes). Remove the junction afterwards and restore the good
+   directory.
 
 Expected:
 
@@ -687,6 +693,8 @@ Expected:
 - Step 5: startup is refused with an error naming the failed owner or ACL check
   (`owner_not_protected`, `dacl_rights`, `dacl_rule_count`, ...); the directory is
   not taken over, its ACL is not repaired and the process exits with code `2`.
+- Step 6: the process exits with code `2` and shows no dialog; the refusal is
+  silent, with no tray icon and no log or journal written.
 
 Record: the owner and SDDL strings, selftest output, the error detail and exit
 code for each negative case, and confirmation that the directory and decoy were
