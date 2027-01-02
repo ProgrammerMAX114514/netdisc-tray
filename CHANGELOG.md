@@ -63,6 +63,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   (none with `--autostart`) and exits with code `2` instead of escaping before
   the tray icon appears; the failure detail contains only exception type names,
   never messages or paths.
+- Disposing `ToggleCoordinator` no longer disposes the `SemaphoreSlim` under an
+  in-flight operation. `Dispose` sets a disposed flag and returns immediately;
+  an operation that already holds the gate finishes and releases it normally,
+  and later requests and observations are rejected with `Busy` without touching
+  adapters, the journal or the state. Disposal and gate acquisition share a lock
+  so no request can slip in after disposal.
 
 ### Security
 

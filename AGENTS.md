@@ -114,6 +114,14 @@ makes a test pass.
    dialog (none with `--autostart`) and exits with code `2`; never move that
    preparation back outside the boundary or make the fallback message depend on
    the log.
+10. **Disposal never waits for a switch or releases its gate.**
+    `ToggleCoordinator.Dispose` sets a disposed flag under a short lock and
+    returns immediately; it never calls `SemaphoreSlim.Dispose` and never waits
+    for an operation in flight. An operation that already holds the gate
+    finishes normally and releases it, while later requests and observations
+    return `Busy` without touching adapters, the journal or the state.
+    `TryEnter` and `Observe` check the disposed flag and acquire the gate under
+    the same lock so no request can slip in after disposal.
 
 ## Code conventions
 
