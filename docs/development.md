@@ -16,11 +16,14 @@
 dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
 python -m unittest discover -s tests -p "test_*.py"
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```
+
+At this revision these gates cover 305 unit tests, 21 Python tests and 103
+tracked files in the text hygiene check.
 
 The publish defaults in `NetDisc.App.csproj` produce a framework-dependent
 single file of about 0.6 MB; the target machine needs the .NET 10 Desktop
@@ -137,9 +140,10 @@ part before `+`.
 - LF line endings, except `.cmd` and `.bat`.
 
 Chinese documentation sits next to its English counterpart with a `.zh-CN.md`
-suffix: `README.md` and `README.zh-CN.md`, `docs/architecture.md` and
-`docs/architecture.zh-CN.md`. Keeping the marker in the file name means the gate
-needs a single rule rather than a directory list.
+suffix: `README.md` and `README.zh-CN.md`, and the documents under `docs/`
+(`architecture`, `development`, `testing`) in the same pairs. Keeping the
+marker in the file name means the gate needs a single rule rather than a
+directory list.
 
 Source, comments, user visible strings and workflow files stay English and
 ASCII. User visible strings live in `src/NetDisc.App/Strings.cs` so a later move

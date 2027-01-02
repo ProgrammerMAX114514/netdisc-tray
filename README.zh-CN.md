@@ -68,10 +68,10 @@ Wi-Fi 恢复时需要重新关联。
 - **设备状态读不到时失败关闭。** 启用状态是三态的（启用、禁用、未知）；只有完整的
   WMI 设备视图才能报告启用或禁用。不完整观测或未知状态绝不算作启用或已恢复，会保留
   状态日志、让切换与对账失败，托盘显示 `Status: adapter query failed` 而不是已连接。
-- **跟随机器。** 网络地址事件与每 30 秒轮询在工作线程上重读网卡状态；WMI 查询 5 秒
-  超时，已被取代的刷新结果会被丢弃，既不重绘托盘也不进行对账。工具之外启用的网卡或被
-  拔掉的 USB 网卡会让状态日志被丢弃、图标回到已连接——但只在完整观测确认之后。刷新
-  绝不改动任何网卡。
+- **跟随机器。** 网络地址事件与每 30 秒轮询在工作线程上重读网卡状态；WMI 连接与查询
+  各 5 秒超时，已被取代的刷新结果会被丢弃，既不重绘托盘也不进行对账。工具之外启用的
+  网卡或被拔掉的 USB 网卡会让状态日志被丢弃、图标回到已连接——但只在完整观测确认之后。
+  刷新绝不改动任何网卡。
 - **按需开机自启。** 菜单里的 `Start with Windows` 勾选项会注册一个登录计划任务：
   登录时以当前用户（写 SID 而非用户名）身份、以该用户可用的最高权限运行
   `NetDiscTray.exe --autostart`——不是 SYSTEM（那需要另一个主体）；取消勾选即删除
@@ -81,8 +81,10 @@ Wi-Fi 恢复时需要重新关联。
   令牌运行。
 - **展示版本。** 托盘菜单的 `About` 打开一个对话框，显示构建版本与可点击的
   GitHub 仓库链接。工作区有未提交改动时，本地构建的版本末尾带 `-dirty`。
-- **日志不含个人信息。** 只有时间戳、事件名、网卡名称与数量；不记录 MAC 地址、
-  SSID、IP 地址、主机名或用户名。日志位于 `%ProgramData%\NetDiscTray\logs`。
+- **日志不含个人信息。** 只有时间戳、事件名与各事件携带的字段：网卡数量、连接名、
+  请求的状态、结果、退出码与细节字符串；不记录 MAC 地址、SSID、IP 地址、主机名、
+  用户名或绝对路径。异常只记类型名与 HRESULT，不记消息；字段内容经过清洗，无法
+  伪造字段或另起一行。日志位于 `%ProgramData%\NetDiscTray\logs`。
 - **诊断不改变任何状态。** 自检只读，可在 CI 运行器上安全执行。
 
 ### 恢复命令
@@ -136,13 +138,14 @@ SDK 版本由 `global.json` 固定；警告即错误。`NetDisc.App.csproj` 的�
 
 ```
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
-单元测试针对替身覆盖分类表、状态日志、进程执行器、切换器与协调器。替身证明不了的
-是 `netsh` 能否禁用真实网卡、以及 Windows 重启后是否仍保持禁用；这些用例列在
-[docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
+单元测试针对替身覆盖分类表、状态日志、进程执行器、切换器、日志、自启与协调器。替身
+证明不了的是 `netsh` 能否禁用真实网卡、以及 Windows 重启后是否仍保持禁用；这些用例
+列在 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
 ## 诊断
 

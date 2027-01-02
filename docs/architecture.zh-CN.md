@@ -14,11 +14,13 @@ NetDisc.Core（不引用 WinForms）
     Processes   ProcessRunner
     State       StateDocument、StateJournal、LegacyJournalMigrator
     Storage     ProtectedStorageLayout、WindowsStorageSecurity、PathSafety
+    Startup     StartupBootstrap（受保护目录与日志准备边界）
     Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
-                ToggleState、ToggleCoordinator、SessionProbe
+                ToggleState、ToggleCoordinator、StatusRefreshCoordinator、
+                TrayStatusDisplay、SessionProbe
     Autostart   AutostartManager、ExecutablePathPolicy、ITaskScheduler、
                 WindowsTaskScheduler
-    Logging     IAppLog、FileAppLog
+    Logging     IAppLog、FileAppLog、AlertThrottle
     Diagnostics SelfTestRunner
     ProductInfo 版本文本格式化与仓库 URL
 ```
@@ -74,7 +76,7 @@ WMI `Win32_NetworkAdapter` 提供 PnP 设备 ID、`PhysicalAdapter` 标记与 `N
    入选网卡状态已知，否则请求在未触碰任何网卡前失败。
 2. 在触碰任何网卡之前写入状态日志并落盘。写不进去就中止——此时机器仍在线，什么都没
    碰，状态回到 `Connected`，请求返回 `JournalWriteFailed` 供用户重试。
-   在此之前，断网会先检查会话：远程桌面会话中请求返回 `RemoteSessionBlocked`、记
+   断网会在枚举之前先检查会话：远程桌面会话中请求返回 `RemoteSessionBlocked`、记
    `toggle.remote_session_blocked`，状态与所有网卡原样不动——禁用网卡会切断本该用来
    恢复它们的会话。检测通过 `ISessionProbe` 读取 `GetSystemMetrics(SM_REMOTESESSION)`，
    只覆盖 Windows 的控制台与远程桌面之分，驱动控制台会话的第三方远控工具检测不到。
@@ -165,8 +167,8 @@ failed` 并配对应提示文字；`Disconnected`、`Faulted` 与忙碌状态仍
 `StatusRefreshCoordinator.RequestRefreshAsync`：枚举在工作线程执行，并把一串地址事件合并
 成一次排队刷新。每次请求带递增序号，刷新在枚举前记录 `ToggleCoordinator.Version`。
 如果结果返回时已有更新的请求、已有切换开始、刷新正因切换而暂停，或上下文已释放，结果
-会被丢弃：既不调用 `Observe` 也不重绘菜单。WMI 查询受 5 秒超时约束，超时表现为观测
-不完整。
+会被丢弃：既不调用 `Observe` 也不重绘菜单。WMI 连接与查询各受 5 秒超时约束，超时
+表现为观测不完整。
 
 刷新调用 `ToggleCoordinator.Observe(observation, version)`，这是对账而不是切换：它拿
 状态日志与观测结果对比，从不写网卡，并拒绝在切换写下日志之前取得的快照。完整观测显示

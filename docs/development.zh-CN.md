@@ -15,11 +15,14 @@
 dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
 python -m unittest discover -s tests -p "test_*.py"
-dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release -o artifacts/publish
+dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```
+
+截至目前，这些门禁覆盖 305 个单元测试、21 个 Python 测试，以及文本卫生检查所检查的
+103 个入库文件。
 
 `NetDisc.App.csproj` 的发布默认值生成依赖框架的单文件，约 0.6 MB；目标机器需要
 .NET 10 Desktop Runtime。在发布命令后追加 `-p:SelfContained=true` 得到携带运行时
@@ -111,9 +114,9 @@ python tools/vt_scan.py artifacts/publish/NetDiscTray.exe --upload
 - 不得有尾随空白（含 CRLF 前）。
 - 行尾为 LF，`.cmd` 与 `.bat` 除外。
 
-中文文档与英文文档并列，使用 `.zh-CN.md` 后缀：`README.md` 与 `README.zh-CN.md`、
-`docs/architecture.md` 与 `docs/architecture.zh-CN.md`。把标记放在文件名里，使门禁
-只需一条规则，而不必维护目录清单。
+中文文档与英文文档并列，使用 `.zh-CN.md` 后缀：`README.md` 与 `README.zh-CN.md`，
+以及 `docs/` 下的 `architecture`、`development`、`testing` 三对文档。把标记放在
+文件名里，使门禁只需一条规则，而不必维护目录清单。
 
 源码、注释、界面文案与工作流一律英文 ASCII。界面文案集中在
 `src/NetDisc.App/Strings.cs`，后续迁到资源文件时是机械改动。
