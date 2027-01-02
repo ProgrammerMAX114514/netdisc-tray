@@ -555,8 +555,8 @@ Expected:
 - A dialog titled `About NetDisc Tray` shows `NetDisc Tray`, a `Version <text>`
   line and the link `https://github.com/ProgrammerMAX114514/netdisc-tray`.
 - `<text>` matches the `<Version>` in `Directory.Build.props` (for example
-  `0.1.0-beta`); a local build from a working tree with uncommitted changes
-  shows `0.1.0-beta-dirty` instead.
+  `0.1.1-beta`); a local build from a working tree with uncommitted changes
+  shows `0.1.1-beta-dirty` instead.
 - Clicking the link opens the repository in the default browser; if the shell
   cannot open it, the log gains `shell.open_failed`.
 - No adapter, journal or state file changes.

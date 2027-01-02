@@ -22,7 +22,7 @@ python -m unittest discover -s tests -p "test_*.py"
 dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o artifacts/publish
 ```
 
-At this revision these gates cover 305 unit tests, 21 Python tests and 103
+At this revision these gates cover 305 unit tests, 21 Python tests and 104
 tracked files in the text hygiene check.
 
 The publish defaults in `NetDisc.App.csproj` produce a framework-dependent
