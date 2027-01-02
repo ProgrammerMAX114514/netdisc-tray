@@ -14,7 +14,6 @@ NetDisc.Core (no WinForms)
     Processes   ProcessRunner
     State       StateDocument, StateJournal, LegacyJournalMigrator
     Storage     ProtectedStorageLayout, WindowsStorageSecurity, PathSafety
-    Startup     StartupBootstrap (protected directory and log boundary)
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
                 ToggleState, ToggleCoordinator, StatusRefreshCoordinator,
                 TrayStatusDisplay, SessionProbe
@@ -22,7 +21,8 @@ NetDisc.Core (no WinForms)
                 WindowsTaskScheduler
     Logging     IAppLog, FileAppLog, AlertThrottle
     Diagnostics SelfTestRunner
-    ProductInfo version formatting and repository URL
+    (root)      StartupBootstrap (protected directory and log boundary),
+                ProductInfo (version formatting and repository URL)
 ```
 
 `NetDisc.Core` is a separate project so that every decision can be unit tested
@@ -399,7 +399,7 @@ metadata, the About dialog and the release workflow check all read it.
 `git status --porcelain` reports uncommitted changes, so a local build can be
 told apart from one built from a clean checkout. `ProductInfo.FormatVersion`
 removes the `+<commit>` suffix and moves a trailing `-dirty` onto the display
-version (`0.1.0-beta` or `0.1.0-beta-dirty`).
+version (`0.1.1-beta` or `0.1.1-beta-dirty`).
 
 The tray's `About` item opens `AboutForm` with that version and a clickable link
 to `ProductInfo.RepositoryUrl`. The link is opened through

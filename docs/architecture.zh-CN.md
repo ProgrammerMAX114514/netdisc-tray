@@ -14,7 +14,6 @@ NetDisc.Core（不引用 WinForms）
     Processes   ProcessRunner
     State       StateDocument、StateJournal、LegacyJournalMigrator
     Storage     ProtectedStorageLayout、WindowsStorageSecurity、PathSafety
-    Startup     StartupBootstrap（受保护目录与日志准备边界）
     Switching   SwitchTarget、SwitchResult、NetshAdapterSwitcher、
                 ToggleState、ToggleCoordinator、StatusRefreshCoordinator、
                 TrayStatusDisplay、SessionProbe
@@ -22,7 +21,8 @@ NetDisc.Core（不引用 WinForms）
                 WindowsTaskScheduler
     Logging     IAppLog、FileAppLog、AlertThrottle
     Diagnostics SelfTestRunner
-    ProductInfo 版本文本格式化与仓库 URL
+    (root)      StartupBootstrap（受保护目录与日志准备边界）、
+                ProductInfo（版本文本格式化与仓库 URL）
 ```
 
 `NetDisc.Core` 单独成项目，使每个判定都能脱离消息循环、脱离真实网络做单元测试。
@@ -293,7 +293,7 @@ UI 线程独占托盘图标、菜单与轮询定时器。切换逻辑在协调�
 对话框与发布工作流的校验都读取它。工作区有未提交改动时（`git status --porcelain`
 非空），`Directory.Build.targets` 会在信息版本后追加 `-dirty`，以便区分本地构建与
 干净检出；`ProductInfo.FormatVersion` 去掉 `+<commit>` 后缀，并把末尾的 `-dirty`
-移到显示版本上（`0.1.0-beta` 或 `0.1.0-beta-dirty`）。
+移到显示版本上（`0.1.1-beta` 或 `0.1.1-beta-dirty`）。
 
 托盘菜单的 `About` 打开 `AboutForm`，显示该版本与指向
 `ProductInfo.RepositoryUrl` 的可点击链接。链接经
