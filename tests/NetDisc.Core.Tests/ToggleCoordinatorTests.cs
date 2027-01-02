@@ -1538,6 +1538,117 @@ public sealed class ToggleCoordinatorTests
         Assert.Equal(3, Count(log, "toggle.state_unknown"));
     }
 
+    [Fact]
+    public async Task DisposeDuringAnInFlightSwitchLetsItFinishAndRejectsNewRequests()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var switcher = new FakeSwitcher(catalog) { Delay = release.Task };
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var inFlight = coordinator.DisconnectAsync();
+        Assert.Single(switcher.Calls);
+
+        await Task.Run(coordinator.Dispose).WaitAsync(TimeSpan.FromSeconds(5));
+
+        var rejected = await coordinator.DisconnectAsync();
+        var observed = coordinator.Observe(catalog.Snapshot());
+
+        Assert.Equal(ToggleOutcome.Busy, rejected.Outcome);
+        Assert.Equal(ToggleOutcome.Busy, observed.Outcome);
+
+        release.SetResult();
+        var result = await inFlight.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ToggleOutcome.Completed, result.Outcome);
+        Assert.Equal(ToggleState.Disconnected, result.State);
+        Assert.False(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.Single(switcher.Calls);
+    }
+
+    [Fact]
+    public async Task RequestsAfterDisposeAreRejectedWithoutTouchingStateOrJournal()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var disconnect = await coordinator.DisconnectAsync();
+        Assert.Equal(ToggleOutcome.Completed, disconnect.Outcome);
+        var switchCalls = switcher.Calls.Count;
+        var events = log.Events.Count;
+
+        // Make the journal stale from Observe's point of view, so an observation
+        // that ran after disposal would clear it and log observed_restored.
+        adapter.Enabled = true;
+        coordinator.Dispose();
+
+        var results = new[]
+        {
+            await coordinator.DisconnectAsync(),
+            await coordinator.ReconnectAsync(),
+            await coordinator.ToggleAsync(),
+            await coordinator.ForceEnableAllAsync(),
+            await coordinator.RecoverOnStartupAsync(),
+            coordinator.Observe(catalog.Snapshot()),
+        };
+
+        Assert.All(results, result =>
+        {
+            Assert.Equal(ToggleOutcome.Busy, result.Outcome);
+            Assert.Equal(ToggleState.Disconnected, result.State);
+        });
+        Assert.True(adapter.Enabled);
+        Assert.True(journal.Exists);
+        Assert.Equal(switchCalls, switcher.Calls.Count);
+        Assert.Equal(events, log.Events.Count);
+
+        coordinator.Dispose();
+    }
+
+    [Fact]
+    public async Task ConcurrentRequestsAndDisposeNeverThrow()
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            using var directory = new TemporaryDirectory();
+            var log = new RecordingLog();
+            var catalog = new FakeCatalog();
+            catalog.Add("Ethernet", enabled: true);
+            var switcher = new FakeSwitcher(catalog);
+            var journal = new StateJournal(Path.Combine(directory.Path, "state.json"), log);
+            var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+            var requests = Enumerable.Range(0, 6)
+                .Select(_ => Task.Run(async () =>
+                {
+                    await Task.Yield();
+                    return await coordinator.DisconnectAsync().ConfigureAwait(false);
+                }))
+                .ToArray();
+
+            coordinator.Dispose();
+            var results = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.All(results, result => Assert.Contains(
+                result.Outcome,
+                new[] { ToggleOutcome.Busy, ToggleOutcome.Completed, ToggleOutcome.NothingToDo }));
+
+            var afterDispose = await coordinator.DisconnectAsync();
+            Assert.Equal(ToggleOutcome.Busy, afterDispose.Outcome);
+            coordinator.Dispose();
+        }
+    }
+
     private static int Count(RecordingLog log, string eventName) =>
         log.Events.Count(name => string.Equals(name, eventName, StringComparison.Ordinal));
 

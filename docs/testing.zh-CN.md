@@ -203,6 +203,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - `netsh` 调用挂起超过超时（`adapter.timeout`）。
 - 一块网卡已经禁用之后切换失败，随后回滚（`toggle.rollback_started`、`toggle.rollback_completed` 或 `toggle.rollback_incomplete`）。
 - 启动时准备受保护目录或打开日志遇到意外失败：进程弹出启动失败对话框（`--autostart` 时不弹），以退出码 `2` 结束，而不是静默崩溃。
+- 协调器释放后发出的切换请求或观测，以及在途切换期间释放：在途切换正常完成，之后的请求返回 `Busy`，不抛出 `ObjectDisposedException`。
 
 不要通过改注册表或驱动状态去刻意制造这些情况。
 

@@ -283,6 +283,9 @@ not mistake them for untested code:
 - An unexpected failure while preparing the protected directories or opening
   the log at startup: the process shows a startup error dialog (none with
   `--autostart`) and exits with code `2` instead of crashing silently.
+- A toggle request or observation after the coordinator is disposed, or
+  disposal while a switch is in flight: the in-flight switch completes and later
+  requests return `Busy` without an `ObjectDisposedException`.
 
 Do not try to provoke these by editing the registry or the driver state.
 

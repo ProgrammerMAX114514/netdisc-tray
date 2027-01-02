@@ -368,6 +368,12 @@ because the click has to look registered even when `netsh` takes several seconds
 State is derived from the journal and the observed adapter state, never cached
 blindly.
 
+Disposing the coordinator is immediate and does not wait for a switch in flight:
+the running operation completes and releases the gate normally, while the
+coordinator refuses every later request and observation with `Busy` without
+touching adapters, the journal or the state, and the semaphore is never disposed
+under an operation that still holds it.
+
 A refresh repaints only when the state, the adapter count, the busy flag or the
 observation quality changed, so the thirty second poll does not rewrite the same
 three controls. A connected state is painted only when the observation was
