@@ -143,10 +143,10 @@ gate:
 dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
 python -m unittest discover -s tests -p "test_*.py"
-dotnet run --project tools/NetDisc.Selftest -c Release    # read-only, exit 0
+dotnet run --project tools/NetDisc.Selftest -c Release --no-build -- --status   # read-only, exit 0
 ```
 
 Restore is locked by the committed `packages.lock.json` files; after changing a
@@ -182,8 +182,9 @@ is: a read-only check, or something that changes network state.
 
 ## Environment notes
 
-- The SDK is pinned to 10.0.401 by `global.json` with `latestPatch` roll
-  forward. A different major version is a hard error by design, so do not
+- The SDK is pinned to 10.0.401 by `global.json` with `rollForward: disable`. A
+  different SDK version is a hard error by design, because the SDK bundle also
+  selects implicit packages such as `Microsoft.NET.ILLink.Tasks`; do not
   override it to make a build run.
 - A local antivirus product has flagged a test assembly as a downloader once
   (one engine out of 69; see `SECURITY.md#antivirus-false-positives`). A symptom
@@ -203,11 +204,12 @@ is: a read-only check, or something that changes network state.
 | `src/NetDisc.Core/Adapters/AdapterClassifier.cs` | Ordered decision table, exclusion first; ten rows in `docs/architecture.md` |
 | `src/NetDisc.Core/Adapters/WindowsAdapterCatalog.cs` | `NetworkInterface` plus WMI, merged |
 | `src/NetDisc.Core/Autostart/` | Executable path allow-list, `ITaskScheduler`/COM `WindowsTaskScheduler`, `AutostartManager` |
-| `src/NetDisc.Core/Logging/FileAppLog.cs` | Daily log, size rollover, never throws |
+| `src/NetDisc.Core/Logging/` | `FileAppLog` (daily log, size rollover, never throws), `AlertThrottle` (five-minute warning limit) |
 | `src/NetDisc.Core/Processes/ProcessRunner.cs` | Child process, argument list, bounded streams, deadline and kill-drain timeout |
 | `src/NetDisc.Core/State/` | `StateDocument`, `StateJournal` (atomic write, strict validation, read-only `Inspect`), `LegacyJournalMigrator` |
 | `src/NetDisc.Core/Storage/` | `ProtectedStorageLayout` policy/validation, `WindowsStorageSecurity` ACL/label creation and readback, `PathSafety` reparse-point checks |
-| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `WindowsSessionProbe`, rollback |
+| `src/NetDisc.Core/StartupBootstrap.cs` | Contained startup boundary: protected directories and log creation |
+| `src/NetDisc.Core/Switching/` | `ToggleCoordinator`, `NetshAdapterSwitcher` (with `pnputil` enable fallback), `StatusRefreshCoordinator`, `TrayStatusDisplay`, `WindowsSessionProbe`, rollback |
 | `src/NetDisc.App/TrayApplicationContext.cs` | Tray icon, menu, switch command, status text |
 | `tools/NetDisc.Selftest/` | Read-only diagnostics used by CI |
 | `tools/text_hygiene.py` | ASCII, newline, whitespace and line-ending gate |

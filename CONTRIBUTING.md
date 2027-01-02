@@ -84,10 +84,12 @@ identical to the contexts in `.workbuddy/branch-protection.json`.
 Local equivalents, all of which must pass before a pull request is opened:
 
 ```
+dotnet restore NetDisc.slnx --locked-mode
 dotnet build NetDisc.slnx -c Release --no-restore     # warnings are errors
-dotnet test tests/NetDisc.Core.Tests -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
 The smoke test step runs `tools/NetDisc.Selftest`, which only enumerates and

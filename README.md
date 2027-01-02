@@ -82,11 +82,11 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
   or restored, keeps the journal, fails switching/observation, and makes the tray
   show `Status: adapter query failed` instead of connected.
 - **Follows the machine.** Address events and a 30 s poll re-read the adapter
-  state on a worker thread; the WMI query times out after five seconds and a
-  superseded result is discarded instead of repainting the tray or reconciling
-  the journal. An adapter enabled outside the tool or unplugged drops the
-  journal and returns the icon to connected, but only once a complete
-  observation confirms it. The refresh never changes an adapter.
+  state on a worker thread; the WMI connection and query each time out after
+  five seconds and a superseded result is discarded instead of repainting the
+  tray or reconciling the journal. An adapter enabled outside the tool or
+  unplugged drops the journal and returns the icon to connected, but only once a
+  complete observation confirms it. The refresh never changes an adapter.
 - **Starts with Windows on request.** The menu's `Start with Windows` check box
   registers a logon task that runs `NetDiscTray.exe --autostart` at logon as the
   current user (named by SID, not by user name) with the highest privileges
@@ -100,9 +100,12 @@ The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 - **Shows its version.** `About` in the tray menu opens a dialog with the build
   version and a clickable link to the GitHub repository. Local builds from a
   working tree with uncommitted changes append `-dirty` to the version.
-- **Keeps a log without personal data.** Timestamps, event names, adapter names
-  and counts; no MAC address, SSID, IP address, host name or user name. Logs
-  live under `%ProgramData%\NetDiscTray\logs`.
+- **Keeps a log without personal data.** Timestamps, event names and the fields
+  each event carries: adapter counts, connection names, the requested state,
+  outcomes, exit codes and detail strings. No MAC address, SSID, IP address,
+  host name, user name or absolute path. An exception is recorded by type name
+  and HRESULT only, never its message, and field content is sanitized so it
+  cannot forge a field or a line. Logs live under `%ProgramData%\NetDiscTray\logs`.
 - **Diagnostics never change state.** The selftest is read-only and safe on a CI
   runner.
 
@@ -163,14 +166,15 @@ runtime itself. Single-file compression is under evaluation for that build.
 
 ```
 dotnet test tests/NetDisc.Core.Tests/NetDisc.Core.Tests.csproj -c Release --no-build
-dotnet format NetDisc.slnx --verify-no-changes
+dotnet format NetDisc.slnx --verify-no-changes --no-restore
 python tools/text_hygiene.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
-Unit tests cover the classification table, journal, process runner, switcher and
-coordinator against fakes. What fakes cannot prove is that `netsh` disables real
-adapters and that Windows keeps them disabled across a restart;
-[docs/testing.md](docs/testing.md) lists the hardware cases.
+Unit tests cover the classification table, journal, process runner, switcher,
+logging, autostart and coordinator against fakes. What fakes cannot prove is
+that `netsh` disables real adapters and that Windows keeps them disabled across
+a restart; [docs/testing.md](docs/testing.md) lists the hardware cases.
 
 ## Diagnostics
 

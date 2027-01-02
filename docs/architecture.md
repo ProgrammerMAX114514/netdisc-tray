@@ -14,11 +14,13 @@ NetDisc.Core (no WinForms)
     Processes   ProcessRunner
     State       StateDocument, StateJournal, LegacyJournalMigrator
     Storage     ProtectedStorageLayout, WindowsStorageSecurity, PathSafety
+    Startup     StartupBootstrap (protected directory and log boundary)
     Switching   SwitchTarget, SwitchResult, NetshAdapterSwitcher,
-                ToggleState, ToggleCoordinator, SessionProbe
+                ToggleState, ToggleCoordinator, StatusRefreshCoordinator,
+                TrayStatusDisplay, SessionProbe
     Autostart   AutostartManager, ExecutablePathPolicy, ITaskScheduler,
                 WindowsTaskScheduler
-    Logging     IAppLog, FileAppLog
+    Logging     IAppLog, FileAppLog, AlertThrottle
     Diagnostics SelfTestRunner
     ProductInfo version formatting and repository URL
 ```
@@ -92,8 +94,8 @@ so.
    journal that cannot be written stops the operation while the machine is still
    online: nothing is touched, the state returns to `Connected`, and the request
    reports `JournalWriteFailed` so the user can retry.
-   Before that, a disconnect checks the session: inside a Remote Desktop session
-   the request returns `RemoteSessionBlocked`, logs `toggle.remote_session_blocked`
+   A disconnect checks the session before it enumerates: inside a Remote Desktop
+   session the request returns `RemoteSessionBlocked`, logs `toggle.remote_session_blocked`
    and leaves the state and every adapter untouched, because disabling the
    adapters would drop the session that would have to restore them. The check
    reads `GetSystemMetrics(SM_REMOTESESSION)` through `ISessionProbe`; it covers
@@ -228,8 +230,9 @@ coalesces a burst of address events into one queued refresh. Every request carri
 an increasing sequence number, and a refresh captures `ToggleCoordinator.Version`
 before it enumerates. A result that returns after a newer request, after a switch
 started, while refreshes are paused for a switch or after the context was disposed
-is discarded: it neither calls `Observe` nor repaints the menu. The WMI query is
-bounded by a five second timeout, which surfaces as an incomplete observation.
+is discarded: it neither calls `Observe` nor repaints the menu. The WMI
+connection and query each time out after five seconds, which surfaces as an
+incomplete observation.
 
 The refresh calls `ToggleCoordinator.Observe(observation, version)`, which is a
 reconcile and not a switch: it compares the journal against the observation and
