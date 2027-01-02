@@ -46,11 +46,13 @@ public sealed class ToggleCoordinator : IDisposable
     private readonly bool _allowRemoteSession;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
+    private readonly object _disposeLock = new();
     private readonly AlertThrottle _incompleteObservationAlert;
     private readonly AlertThrottle _unknownStateAlert;
 
     private ToggleState _state = ToggleState.Connected;
     private long _version;
+    private bool _disposed;
 
     /// <summary>Creates a coordinator.</summary>
     /// <param name="catalog">Adapter source.</param>
@@ -129,8 +131,20 @@ public sealed class ToggleCoordinator : IDisposable
     /// </summary>
     public long Version => Interlocked.Read(ref _version);
 
-    /// <inheritdoc />
-    public void Dispose() => _gate.Dispose();
+    /// <summary>
+    /// Stops accepting requests without waiting for a switch that is already
+    /// running. An operation holding the gate finishes and releases it; the gate
+    /// is deliberately never disposed, because doing so under an in-flight
+    /// operation would turn its normal completion into an
+    /// <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_disposeLock)
+        {
+            _disposed = true;
+        }
+    }
 
     /// <summary>Disables every physical adapter that is currently enabled.</summary>
     public async Task<ToggleResult> DisconnectAsync(CancellationToken cancellationToken = default)
@@ -657,7 +671,7 @@ public sealed class ToggleCoordinator : IDisposable
     {
         ArgumentNullException.ThrowIfNull(observation);
 
-        if (!_gate.Wait(0))
+        if (!TryObserveEnter())
         {
             return new ToggleResult(State, ToggleOutcome.Busy, null);
         }
@@ -1199,16 +1213,32 @@ public sealed class ToggleCoordinator : IDisposable
 
     private bool TryEnter()
     {
-        if (!_gate.Wait(0))
+        lock (_disposeLock)
         {
-            _log.LogInfo("toggle.busy");
-            return false;
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (_gate.Wait(0))
+            {
+                // Read by refreshes before they enumerate: a snapshot taken from here
+                // on belongs to the operation that is starting and cannot reconcile it.
+                Interlocked.Increment(ref _version);
+                return true;
+            }
         }
 
-        // Read by refreshes before they enumerate: a snapshot taken from here
-        // on belongs to the operation that is starting and cannot reconcile it.
-        Interlocked.Increment(ref _version);
-        return true;
+        _log.LogInfo("toggle.busy");
+        return false;
+    }
+
+    private bool TryObserveEnter()
+    {
+        lock (_disposeLock)
+        {
+            return !_disposed && _gate.Wait(0);
+        }
     }
 
     private void SetState(ToggleState state)
