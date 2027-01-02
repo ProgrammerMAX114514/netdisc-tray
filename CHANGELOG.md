@@ -19,6 +19,11 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   until it finishes. Repeated catalog-failure, incomplete-observation and
   unknown-state warnings are limited to one every five minutes and reset when
   the condition clears.
+- The hardware test plan now includes TC-27 (the logon task is registered
+  through the COM API without a task file and never overwrites a foreign task)
+  and TC-28 (a decoy `netsh.exe` or `pnputil.exe` in the tray's working
+  directory cannot intercept a switch), and the documentation was reconciled
+  with the hardened behaviour.
 
 ### Fixed
 

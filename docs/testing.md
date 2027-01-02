@@ -1,9 +1,9 @@
 # Testing on hardware
 
-The unit tests cover classification, the journal, process execution and the
-coordinator against fakes. They cannot show that `netsh` disables the adapters
-this machine really has, or that Windows keeps them disabled across a restart.
-Both questions need real adapters.
+The unit tests cover classification, the journal, process execution, switching,
+logging, autostart and the coordinator against fakes. They cannot show that
+`netsh` disables the adapters this machine really has, or that Windows keeps
+them disabled across a restart. Both questions need real adapters.
 
 Run these cases on a machine you can restore: a virtual machine with a snapshot,
 or a physical machine with a restore point and a local console. A tester who
@@ -34,15 +34,18 @@ Cases TC-01 to TC-04 and TC-24 are read-only and can run in any order. TC-05 tak
 machine offline; TC-06 to TC-09, TC-15, TC-17, TC-18 and TC-19 depend on it, so
 run them after it and before reconnecting. TC-20 starts with at least one
 disabled physical adapter and the tray exited. TC-21 requires starting the tray
-inside a Remote Desktop session and does not take the machine offline. TC-22 and
-TC-23 exercise Start with Windows and do not touch adapters; TC-23 needs the
-executable copied into Program Files. TC-25 makes the WMI device view
+inside a Remote Desktop session and does not take the machine offline. TC-22,
+TC-23 and TC-27 exercise Start with Windows and do not touch adapters; TC-23
+needs the executable copied into Program Files, and TC-27 creates and removes
+the logon task and signs out. TC-25 makes the WMI device view
 unavailable and must run only on a disposable virtual machine or a machine where
 stopping WMI is acceptable; it is not read-only and can break other tools while
-the service is stopped. Run TC-05 only from a local console, or on a machine
-whose loss of connectivity you can tolerate. TC-26, TC-29 and TC-30 modify
-state files or directory security and are not read-only; run them only on a
-disposable virtual machine or a snapshot you can restore.
+the service is stopped. TC-28 starts the tray from a folder holding decoy tool
+files and performs a disconnect and reconnect, so it takes the machine offline;
+run it from a local console. Run TC-05 only from a local console, or on a
+machine whose loss of connectivity you can tolerate. TC-26, TC-29 and TC-30
+modify state files or directory security and are not read-only; run them only on
+a disposable virtual machine or a snapshot you can restore.
 
 ## Cases
 
@@ -131,7 +134,7 @@ Expected:
   `toggle.disconnected` with `adapters=<N>`, then
   `tray.toggle state=Disconnected outcome=Completed`.
 - `%PROGRAMDATA%\NetDiscTray\state.json` exists and contains `version=1`,
-  `mode=0`, `updated_utc`, and one entry per adapter with
+  `mode=disconnected`, `updated_utc`, and one entry per adapter with
   `pnp_device_id`, `interface_id`, `connection_name`, `was_enabled=true`.
 - No error dialog appears.
 
@@ -225,7 +228,7 @@ Steps:
 Expected:
 
 - No journal file is written.
-- The status line stays `Status: connected (0 adapters)` and no error dialog
+- The status line stays `Status: connected (no adapters)` and no error dialog
   appears.
 - The log contains `toggle.nothing_to_disable`.
 - Enabling the adapters again from Device Manager restores connectivity.
@@ -286,6 +289,18 @@ not mistake them for untested code:
 - A toggle request or observation after the coordinator is disposed, or
   disposal while a switch is in flight: the in-flight switch completes and later
   requests return `Busy` without an `ObjectDisposedException`.
+- A logon task that does not read back as the requested definition after
+  creation or deletion (`autostart.enable_unverified`,
+  `autostart.disable_unverified`, `autostart.cleanup_failed`): the task is
+  removed and its removal confirmed, or the failure is reported instead of an
+  unverified task being left behind.
+- A child process that floods both pipes or leaves a descendant holding them
+  open past the deadline: output is capped at 4,096 characters per stream and
+  the call returns `TimedOut` after the two-second kill-drain window without an
+  unobserved task exception.
+- A log write racing with disposal, a failing write, or a field formatter that
+  throws: the write is skipped or swallowed, and the field becomes
+  `<unformattable>` without losing the event.
 
 Do not try to provoke these by editing the registry or the driver state.
 
@@ -653,6 +668,114 @@ Expected:
 
 Record: each quarantine file name and reason, whether the backup checksum
 matched, the migration log line, and the tray state after each start.
+
+### TC-27 Start with Windows registers through COM without writing a task file
+
+TC-23 covers the menu behaviour of the logon task. This case covers the
+registration guarantees behind it: the task exists only in Task Scheduler, no
+task definition file is written anywhere, creation uses `TASK_CREATE` and never
+overwrites a same-named task, the definition is read back after every change,
+and removal only deletes a task with the expected shape. Run it where changing
+the logon task is acceptable; it signs out and back in.
+
+Steps:
+
+1. On a fresh snapshot, confirm `schtasks /Query /TN NetDiscTray` exits
+   non-zero. Copy the published `NetDiscTray.exe` to
+   `%ProgramFiles%\NetDiscTray\` and start it from there (elevated, as usual).
+2. List the files under `%PROGRAMDATA%\NetDiscTray`, `%LOCALAPPDATA%\NetDiscTray`
+   (if it exists) and `%ProgramFiles%\NetDiscTray`, and count the `*.xml` files
+   in them. Old builds wrote a generated task file to
+   `%LOCALAPPDATA%\NetDiscTray\autostart-task.xml`.
+3. Click `Start with Windows` and wait for the check mark and the log lines.
+   List the same three directories again.
+4. From an elevated prompt inspect the task:
+   `Get-ScheduledTask -TaskName NetDiscTray | Format-List Principal, Triggers, Actions, Settings`
+   (or `schtasks /Query /TN NetDiscTray /XML`).
+5. Sign out and sign back in.
+6. Click `Start with Windows` again to clear the check mark, then run
+   `schtasks /Query /TN NetDiscTray`.
+7. With the menu item now unchecked, create a foreign task with the same name:
+   `schtasks /Create /TN NetDiscTray /TR "notepad.exe" /SC ONLOGON /F`. Click
+   `Start with Windows` in the tray (the menu still shows it unchecked until it
+   re-reads the task) and wait for the outcome.
+8. Restart the tray so the menu re-reads the task, now showing checked because a
+   task with that name exists. Click `Start with Windows` and wait for the
+   outcome. Then clean up with `schtasks /Delete /TN NetDiscTray /F`.
+
+Expected:
+
+- Step 3: `autostart.enabled task=NetDiscTray` and
+  `tray.autostart enabled=true outcome=Completed`; the definition matches the
+  shape listed in TC-23 step 3 (SID principal, `HighestAvailable`,
+  `InteractiveToken`, one enabled logon trigger, one action with `--autostart`,
+  `PT0S`, `IgnoreNew`). No `autostart-task.xml`, no new `.xml` file and no other
+  task definition file appears under any of the three directories, before or
+  after the change: the definition exists only in Task Scheduler.
+- Step 5: the tray starts from the logon task without a UAC prompt or an
+  "already running" dialog; the log gains `app.start`.
+- Step 6: `autostart.disabled task=NetDiscTray`; `schtasks /Query` exits
+  non-zero, confirming the read-back saw the task gone.
+- Step 7: a failure dialog says a different task named `NetDiscTray` already
+  exists; the log has `autostart.task_conflict task=NetDiscTray`,
+  `tray.autostart enabled=true outcome=CommandFailed detail=task_conflict` and
+  `tray.autostart_failed`, and no `autostart.enabled`. The foreign task is
+  unchanged (`schtasks /Query /TN NetDiscTray /FO LIST /V` still runs
+  `notepad.exe`); after the dialog closes, the item re-reads the task and shows
+  checked, because a task with that name exists even though the app does not own
+  it.
+- Step 8: a failure dialog appears again; the log has
+  `autostart.task_conflict task=NetDiscTray` and
+  `tray.autostart enabled=false outcome=CommandFailed detail=task_conflict`;
+  no `autostart.disabled`; the foreign task is still present and unchanged.
+
+Record: the file listings before and after step 3, the task definition in step
+4, the log lines for steps 3, 6, 7 and 8, and whether the foreign task survived
+both directions.
+
+### TC-28 A decoy tool in the working directory cannot intercept a switch
+
+The switching tools are started by absolute path under `%SystemRoot%\System32`
+with that directory as their working directory. A `netsh.exe` or `pnputil.exe`
+planted in the directory the tray was started from must be ignored. Run this
+case on a disposable virtual machine or a snapshot you can restore, from a
+local console: it disconnects the machine.
+
+Steps:
+
+1. Create `C:\Temp\cwd-decoy` and put two plain-text files in it named
+   `netsh.exe` and `pnputil.exe`, for example
+   `Set-Content C:\Temp\cwd-decoy\netsh.exe 'decoy'` and the same for
+   `pnputil.exe`. Record their contents and SHA-256 hashes.
+2. From an elevated prompt start the tray with that folder as its working
+   directory, for example
+   `Start-Process -FilePath "C:\Program Files\NetDiscTray\NetDiscTray.exe" -WorkingDirectory C:\Temp\cwd-decoy`.
+3. Confirm the menu reads `Disconnect`. Click `Disconnect`, wait for the menu to
+   settle, and confirm the adapters are disabled.
+4. Click `Reconnect`, wait for the menu to settle, and confirm connectivity
+   returns.
+5. Inspect the log and the decoy folder.
+
+Expected:
+
+- Steps 3 and 4 behave exactly as TC-05 and TC-07: the real adapters are
+  disabled and enabled again, `adapter.command` and `adapter.switched` appear
+  for each adapter, `toggle.disconnected` and `toggle.reconnected` follow, and
+  no error dialog appears.
+- The decoys are never executed: no `adapter.command_failed`, no failure dialog
+  and no "not a valid Win32 application" error. A switch that had picked up
+  either decoy would fail with `adapter.command_failed`, because the decoy is
+  not a valid executable; the switch succeeding proves the tools came from
+  `%SystemRoot%\System32`.
+- Both decoy files are unchanged (same contents and hashes) and no new file
+  appears next to them.
+- If the enable fallback to `pnputil` happens during step 4 (the log shows
+  `adapter.enable_fallback`), it also succeeds against the system tool for the
+  same reason.
+
+Record: the log lines for both switches, any `adapter.command_failed`,
+`adapter.enable_fallback` or failure dialog, and the decoy hashes before and
+after.
 
 ### TC-29 Protected data folder is verified and a pre-created or relaxed folder is refused
 

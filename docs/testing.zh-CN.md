@@ -1,6 +1,6 @@
 # 真机测试
 
-单元测试覆盖了分类、状态日志、进程执行与协调器，但用的是替身。它们证明不了两件事：`netsh` 能否在这台机器上真正禁用它的物理网卡，以及 Windows 重启之后这些网卡是否仍然保持禁用。这两问只能在有真实网卡的机器上回答。
+单元测试针对替身覆盖了分类、状态日志、进程执行、切换、日志、自启与协调器，但用的是替身。它们证明不了两件事：`netsh` 能否在这台机器上真正禁用它的物理网卡，以及 Windows 重启之后这些网卡是否仍然保持禁用。这两问只能在有真实网卡的机器上回答。
 
 请在一台可以还原的机器上执行：带快照的虚拟机，或者带还原点并且有本地控制台的物理机。测试者一旦失去网络，远程会话也会一起失去。
 
@@ -21,7 +21,7 @@ netsh interface set interface name="<连接名>" admin=disabled
 
 ## 用例顺序
 
-TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22 与 TC-23 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files。TC-25 会让 WMI 设备视图不可用，只能在一次性虚拟机或允许停止 WMI 服务的机器上执行；它并非只读，服务停止期间可能影响其他工具。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。TC-26、TC-29 与 TC-30 会改动状态文件或目录安全设置，并非只读；只能在一次性虚拟机或可还原快照上执行。
+TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线；TC-06 到 TC-09、TC-15、TC-17、TC-18、TC-19 都依赖它，应在 TC-05 之后、恢复网络之前执行。TC-20 从至少一块已禁用物理网卡且托盘已退出的状态开始。TC-21 需要在远程桌面会话中启动托盘，不会让机器离线。TC-22、TC-23 与 TC-27 验证开机自启，不碰网卡；TC-23 需要把可执行文件复制到 Program Files，TC-27 会创建并删除登录任务并需要注销登录。TC-25 会让 WMI 设备视图不可用，只能在一次性虚拟机或允许停止 WMI 服务的机器上执行；它并非只读，服务停止期间可能影响其他工具。TC-28 会从一个放着诱饵工具文件的目录启动托盘，并执行一次断网与恢复，因此会让机器离线，只能在本地控制台执行。TC-05 只能在本地控制台执行，或者在一台断网也无所谓的机器上执行。TC-26、TC-29 与 TC-30 会改动状态文件或目录安全设置，并非只读；只能在一次性虚拟机或可还原快照上执行。
 
 ## 用例
 
@@ -92,7 +92,7 @@ TC-01 到 TC-04 与 TC-24 是只读的，顺序随意。TC-05 会让机器离线
 - 提示文字为 `NetDisc: disconnected`。
 - Windows 显示无网络；浏览器请求失败。
 - 日志中每块网卡各有一条 `adapter.switched`，随后是 `toggle.disconnected`（带 `adapters=<N>`），再是 `tray.toggle state=Disconnected outcome=Completed`。
-- `%PROGRAMDATA%\NetDiscTray\state.json` 存在，内容包含 `version=1`、`mode=0`、`updated_utc`，以及每块网卡一条记录，字段为 `pnp_device_id`、`interface_id`、`connection_name`、`was_enabled=true`。
+- `%PROGRAMDATA%\NetDiscTray\state.json` 存在，内容包含 `version=1`、`mode=disconnected`、`updated_utc`，以及每块网卡一条记录，字段为 `pnp_device_id`、`interface_id`、`connection_name`、`was_enabled=true`。
 - 不出现错误对话框。
 
 记录：`adapters=` 的确切数字，以及消失的网卡名称。
@@ -168,7 +168,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 预期：
 
 - 不写状态日志。
-- 状态行停在 `Status: connected (0 adapters)`，不弹错误对话框。
+- 状态行停在 `Status: connected (no adapters)`，不弹错误对话框。
 - 日志中出现 `toggle.nothing_to_disable`。
 - 在设备管理器里重新启用网卡后网络恢复。
 
@@ -204,6 +204,9 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 一块网卡已经禁用之后切换失败，随后回滚（`toggle.rollback_started`、`toggle.rollback_completed` 或 `toggle.rollback_incomplete`）。
 - 启动时准备受保护目录或打开日志遇到意外失败：进程弹出启动失败对话框（`--autostart` 时不弹），以退出码 `2` 结束，而不是静默崩溃。
 - 协调器释放后发出的切换请求或观测，以及在途切换期间释放：在途切换正常完成，之后的请求返回 `Busy`，不抛出 `ObjectDisposedException`。
+- 创建或删除后回读与请求定义不符的计划任务（`autostart.enable_unverified`、`autostart.disable_unverified`、`autostart.cleanup_failed`）：任务会被删除并确认，或报告失败，而不是留下一个未经核实的任务。
+- 同时灌满两条管道、或在截止时间后仍由后代进程占住管道的子进程：每条流最多保留 4,096 个字符，调用在 2 秒终止排空窗口后返回 `TimedOut`，且不产生未观察的任务异常。
+- 与释放并发的日志写入、失败的写入，或抛异常的字段格式化器：写入被跳过或吞掉，字段记为 `<unformattable>`，事件本身不丢失。
 
 不要通过改注册表或驱动状态去刻意制造这些情况。
 
@@ -474,6 +477,52 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 第 5 步：旧日志仍留在 `%LOCALAPPDATA%\NetDiscTray\logs`，不会被复制到 `%PROGRAMDATA%\NetDiscTray`。
 
 记录：每个隔离文件的名字与原因、备份校验和是否匹配、迁移日志行，以及每次启动后的托盘状态。
+
+### TC-27 开机自启通过 COM 注册且不写任务文件
+
+TC-23 覆盖登录任务的菜单行为；本用例覆盖其背后的注册保证：任务只存在于任务计划程序中，任何位置都不写任务定义文件，创建使用 `TASK_CREATE`、绝不覆盖同名任务，每次变更后都回读定义，删除只删具备预期形状的任务。请在允许改动登录任务的机器上执行；该用例需要注销并重新登录。
+
+步骤：
+
+1. 在全新快照上确认 `schtasks /Query /TN NetDiscTray` 退出码非零。把发布的 `NetDiscTray.exe` 复制到 `%ProgramFiles%\NetDiscTray\`，从该位置以管理员身份启动。
+2. 列出 `%PROGRAMDATA%\NetDiscTray`、`%LOCALAPPDATA%\NetDiscTray`（若存在）与 `%ProgramFiles%\NetDiscTray` 下的文件，并统计其中的 `*.xml` 文件。旧版本生成任务文件的位置是 `%LOCALAPPDATA%\NetDiscTray\autostart-task.xml`。
+3. 点击 `Start with Windows`，等待勾选与日志行出现。再次列出这三个目录。
+4. 在提权终端查看任务：`Get-ScheduledTask -TaskName NetDiscTray | Format-List Principal, Triggers, Actions, Settings`（或 `schtasks /Query /TN NetDiscTray /XML`）。
+5. 注销并重新登录。
+6. 再次点击 `Start with Windows` 取消勾选，然后执行 `schtasks /Query /TN NetDiscTray`。
+7. 菜单项此时未勾选，创建一个同名但无关的任务：`schtasks /Create /TN NetDiscTray /TR "notepad.exe" /SC ONLOGON /F`。在托盘点击 `Start with Windows`（重新读取任务之前菜单仍显示未勾选），等待结果。
+8. 重启托盘，让菜单重新读取任务——此时因存在同名任务而显示勾选。点击 `Start with Windows` 并等待结果。最后用 `schtasks /Delete /TN NetDiscTray /F` 清理。
+
+预期：
+
+- 第 3 步：日志出现 `autostart.enabled task=NetDiscTray` 与 `tray.autostart enabled=true outcome=Completed`；任务定义与 TC-23 第 3 步所列形状一致（主体为 SID、`HighestAvailable`、`InteractiveToken`、一个启用的登录触发器、一个带 `--autostart` 的动作、`PT0S`、`IgnoreNew`）。变更前后，三个目录下都不出现 `autostart-task.xml`、新的 `.xml` 文件或其他任务定义文件：定义只存在于任务计划程序中。
+- 第 5 步：托盘由登录任务启动，没有 UAC 提示，也没有“已在运行”对话框；日志新增 `app.start`。
+- 第 6 步：日志出现 `autostart.disabled task=NetDiscTray`；`schtasks /Query` 退出码非零，说明回读确认任务已消失。
+- 第 7 步：弹出失败对话框，说明已存在另一个名为 `NetDiscTray` 的任务；日志出现 `autostart.task_conflict task=NetDiscTray`、`tray.autostart enabled=true outcome=CommandFailed detail=task_conflict` 与 `tray.autostart_failed`，不出现 `autostart.enabled`。无关任务保持原样（`schtasks /Query /TN NetDiscTray /FO LIST /V` 仍运行 `notepad.exe`）；对话框关闭后菜单项重新读取任务并显示勾选，因为存在同名任务，尽管应用并不拥有它。
+- 第 8 步：再次弹出失败对话框；日志出现 `autostart.task_conflict task=NetDiscTray` 与 `tray.autostart enabled=false outcome=CommandFailed detail=task_conflict`；不出现 `autostart.disabled`；无关任务仍在且未变。
+
+记录：第 3 步前后的文件清单、第 4 步的任务定义、第 3、6、7、8 步的日志行，以及无关任务在两个方向上是否都完好。
+
+### TC-28 工作目录中的诱饵工具无法劫持切换
+
+切换工具以 `%SystemRoot%\System32` 下的绝对路径启动，并以该目录作为工作目录；放在托盘启动时所在目录里的 `netsh.exe` 或 `pnputil.exe` 必须被忽略。仅在一次性虚拟机或可还原快照上、从本地控制台执行本用例：它会让机器断网。
+
+步骤：
+
+1. 创建 `C:\Temp\cwd-decoy`，在其中放入两个名为 `netsh.exe` 与 `pnputil.exe` 的纯文本文件，例如 `Set-Content C:\Temp\cwd-decoy\netsh.exe 'decoy'`，`pnputil.exe` 同理。记录它们的内容与 SHA-256 哈希。
+2. 在提权终端以该目录为工作目录启动托盘，例如 `Start-Process -FilePath "C:\Program Files\NetDiscTray\NetDiscTray.exe" -WorkingDirectory C:\Temp\cwd-decoy`。
+3. 确认菜单显示 `Disconnect`。点击 `Disconnect`，等菜单稳定，确认网卡已被禁用。
+4. 点击 `Reconnect`，等菜单稳定，确认网络恢复。
+5. 检查日志与诱饵目录。
+
+预期：
+
+- 第 3、4 步与 TC-05、TC-07 完全一致：真实网卡被禁用并重新启用，每块网卡出现 `adapter.command` 与 `adapter.switched`，随后是 `toggle.disconnected` 与 `toggle.reconnected`，不弹错误对话框。
+- 诱饵从未被执行：没有 `adapter.command_failed`，没有失败对话框，也没有“不是有效的 Win32 应用程序”错误。若切换使用了任一诱饵，由于诱饵不是有效可执行文件，切换会以 `adapter.command_failed` 失败；切换成功因此证明工具来自 `%SystemRoot%\System32`。
+- 两个诱饵文件保持原样（内容与哈希不变），旁边没有新文件出现。
+- 若第 4 步发生了向 `pnputil` 的启用回退（日志出现 `adapter.enable_fallback`），它同样因相同原因使用的是系统工具并成功。
+
+记录：两次切换的日志行、是否出现 `adapter.command_failed`、`adapter.enable_fallback` 或失败对话框，以及前后诱饵文件的哈希。
 
 ### TC-29 受保护数据目录校验与预置/放宽目录被拒绝
 
