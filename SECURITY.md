@@ -2,13 +2,14 @@
 
 ## Supported versions
 
-The first release, `0.1.0-beta`, is a prerelease. Until a stable tag exists,
+The latest release, `0.1.1-beta`, is a prerelease. Until a stable tag exists,
 the latest prerelease and the tip of `main` are maintained, and behaviour may
 change between releases without a deprecation period.
 
 | Version | Supported |
 | --- | --- |
-| `0.1.0-beta` (prerelease) | current prerelease; fixes land on `main` |
+| `0.1.1-beta` (prerelease) | current prerelease; fixes land on `main` |
+| `0.1.0-beta` | superseded; upgrade to `0.1.1-beta` |
 | `main` (unreleased) | fixes land here |
 
 ## Reporting a vulnerability

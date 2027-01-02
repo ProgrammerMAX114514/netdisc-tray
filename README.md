@@ -18,7 +18,7 @@ English | [Chinese](README.zh-CN.md)
 > The author is not responsible or liable for any consequence arising from the
 > use of this software. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
-Current version: **0.1.0-beta**, published as a prerelease on 2026-12-20.
+Current version: **0.1.1-beta**, published as a prerelease on 2027-01-02.
 
 `netdisc-tray` is a Windows tray utility that takes a machine offline by
 disabling its physical network adapters and restores connectivity by enabling
@@ -48,7 +48,7 @@ same request through the same path.
 | Start with Windows through a scheduled task | implemented, not yet verified on hardware |
 | About dialog with the build version and GitHub link | implemented, not yet verified on hardware |
 | Protected ProgramData state/log directory and one-time legacy journal import | implemented, not yet verified on hardware |
-| Release workflow with a VirusTotal gate | implemented; manual dispatch from main with a signed tag, independent environment approval and a VirusTotal gate; `0.1.0-beta` published (prerelease) |
+| Release workflow with a VirusTotal gate | implemented; manual dispatch from main with a signed tag, independent environment approval and a VirusTotal gate; `0.1.1-beta` published (prerelease) |
 
 The remaining hardware cases are listed in [docs/testing.md](docs/testing.md).
 
@@ -127,7 +127,7 @@ adapters without the tray.
 
 Prebuilt binaries are on the
 [releases page](https://github.com/ProgrammerMAX114514/netdisc-tray/releases).
-The `0.1.0-beta` prerelease provides:
+The `0.1.1-beta` prerelease provides:
 
 - `netdisc-tray.win64.zip` - `NetDiscTray.exe` with `LICENSE`, `NOTICE`,
   `README.md` and `README.zh-CN.md`. The executable is framework-dependent, so

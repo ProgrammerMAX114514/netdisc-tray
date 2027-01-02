@@ -22,7 +22,7 @@ dotnet publish src/NetDisc.App/NetDisc.App.csproj -c Release --no-restore -o art
 ```
 
 截至目前，这些门禁覆盖 305 个单元测试、21 个 Python 测试，以及文本卫生检查所检查的
-103 个入库文件。
+104 个入库文件。
 
 `NetDisc.App.csproj` 的发布默认值生成依赖框架的单文件，约 0.6 MB；目标机器需要
 .NET 10 Desktop Runtime。在发布命令后追加 `-p:SelfContained=true` 得到携带运行时

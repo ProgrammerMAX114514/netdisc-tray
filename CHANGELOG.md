@@ -7,6 +7,8 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
 
 ## [Unreleased]
 
+## [0.1.1-beta] - 2027-01-02
+
 ### Changed
 
 - Adapter enumeration runs off the UI thread and the WMI query times out after

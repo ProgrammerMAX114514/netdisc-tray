@@ -16,7 +16,7 @@
 > 作者不对使用本软件产生的任何后果负责或承担赔偿责任，详见 [NOTICE](NOTICE) 与
 > [LICENSE](LICENSE)。
 
-当前版本：**0.1.0-beta**，已于 2026-12-20 作为预发布版本发布。
+当前版本：**0.1.1-beta**，已于 2027-01-02 作为预发布版本发布。
 
 `netdisc-tray` 是 Windows 系统托盘工具：通过禁用物理网络适配器让机器断网，恢复时
 只启用本次被它禁用的适配器。禁用适配器等价于拔掉网线——接口及其 IP 地址会消失，
@@ -43,7 +43,7 @@ Wi-Fi 恢复时需要重新关联。
 | 通过计划任务开机自启 | 已实现，尚未在真机验证 |
 | 展示构建版本与 GitHub 链接的 About 对话框 | 已实现，尚未在真机验证 |
 | 受保护的 ProgramData 状态/日志目录与一次性旧状态日志导入 | 已实现，尚未在真机验证 |
-| 带 VirusTotal 门禁的发布工作流 | 已实现：从 main 手动触发、校验签名标签、环境独立审批与 VirusTotal 门禁；`0.1.0-beta` 已发布（预发布） |
+| 带 VirusTotal 门禁的发布工作流 | 已实现：从 main 手动触发、校验签名标签、环境独立审批与 VirusTotal 门禁；`0.1.1-beta` 已发布（预发布） |
 
 其余真机用例见 [docs/testing.zh-CN.md](docs/testing.zh-CN.md)。
 
@@ -103,7 +103,7 @@ NetDiscTray.exe --allow-remote       # 启动托盘，允许在远程会话中�
 
 预编译产物在
 [Releases 页面](https://github.com/ProgrammerMAX114514/netdisc-tray/releases)。
-`0.1.0-beta` 预发布包含：
+`0.1.1-beta` 预发布包含：
 
 - `netdisc-tray.win64.zip` —— `NetDiscTray.exe` 以及 `LICENSE`、`NOTICE`、
   `README.md`、`README.zh-CN.md`。可执行文件为依赖框架版本，目标机器需安装
