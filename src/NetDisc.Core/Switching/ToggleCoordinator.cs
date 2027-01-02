@@ -3,7 +3,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NetDisc.Core.Adapters;
@@ -196,9 +195,14 @@ public sealed class ToggleCoordinator : IDisposable
 
             if (!TryWriteJournal(targets))
             {
-                // Nothing has been touched yet, so the machine is still online.
-                SetState(ToggleState.Faulted);
-                return new ToggleResult(ToggleState.Faulted, ToggleOutcome.JournalWriteFailed, null);
+                // Nothing has been touched yet, so the machine is still online
+                // and no journal describes it. Faulted would make the next
+                // click try to reconnect from a journal that does not exist;
+                // Connected lets the user retry the disconnect and keeps the
+                // tray from showing a persistent fault.
+                _journal.Clear();
+                SetState(ToggleState.Connected);
+                return new ToggleResult(ToggleState.Connected, ToggleOutcome.JournalWriteFailed, null);
             }
 
             var disabled = new List<SwitchTarget>(targets.Count);
@@ -824,12 +828,7 @@ public sealed class ToggleCoordinator : IDisposable
             _journal.Write(StateDocument.CreateDisconnected(timestamp, entries));
             return true;
         }
-        catch (IOException exception)
-        {
-            _log.LogError("toggle.journal_write_failed", exception);
-            return false;
-        }
-        catch (UnauthorizedAccessException exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             _log.LogError("toggle.journal_write_failed", exception);
             return false;
