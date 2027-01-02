@@ -107,6 +107,13 @@ makes a test pass.
    comment" edit fails CI. User visible text lives in `src/NetDisc.App/Strings.cs`
    rather than inline in a form. No binary assets: icons are drawn at runtime by
    `TrayIconFactory`, because an `.ico` or `.png` fails the gate.
+9. **Startup preparation is contained.** `StartupBootstrap.Prepare` ensures the
+   protected directories and creates the log, and the whole sequence in
+   `Program.Main` runs inside the top-level try, including directory preparation
+   and log creation. A failure before the log exists is still reported with a
+   dialog (none with `--autostart`) and exits with code `2`; never move that
+   preparation back outside the boundary or make the fallback message depend on
+   the log.
 
 ## Code conventions
 

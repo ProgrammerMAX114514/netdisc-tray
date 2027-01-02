@@ -63,7 +63,12 @@ reads it back; if a directory already exists with another owner, a looser DACL,
 a different label or as a reparse point, startup is refused with an error
 instead of taking the folder over or falling back to a per-user directory. The
 same reparse-point checks guard journal and log access. Users read/execute is
-kept so the non-elevated selftest can read `state.json` and the logs.
+kept so the non-elevated selftest can read `state.json` and the logs. Preparing
+the two directories and opening the log run inside the top-level startup
+boundary: an unexpected exception becomes a failure result reported with a
+dialog (none with `--autostart`) and an exit code of `2` rather than escaping
+the process, and the failure detail carries only exception type names, never
+messages or paths.
 
 A journal left by earlier builds under `%LOCALAPPDATA%\NetDiscTray\state.json`
 is imported once. It is validated by the read-only `Inspect` path, written to

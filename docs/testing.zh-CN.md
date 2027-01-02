@@ -202,6 +202,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 连接名里含引号或控制字符（`adapter.rejected`、`toggle.disable_rejected`）。
 - `netsh` 调用挂起超过超时（`adapter.timeout`）。
 - 一块网卡已经禁用之后切换失败，随后回滚（`toggle.rollback_started`、`toggle.rollback_completed` 或 `toggle.rollback_incomplete`）。
+- 启动时准备受保护目录或打开日志遇到意外失败：进程弹出启动失败对话框（`--autostart` 时不弹），以退出码 `2` 结束，而不是静默崩溃。
 
 不要通过改注册表或驱动状态去刻意制造这些情况。
 
@@ -484,6 +485,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 3. 在不提权的终端运行 `dotnet run --project tools/NetDisc.Selftest -c Release -- --status`。
 4. 若托盘在运行先退出；把 `%PROGRAMDATA%\NetDiscTray` 改名为 `%PROGRAMDATA%\NetDiscTray.good`，创建普通目录 `C:\Temp\decoy`，并用 `mklink /J "%PROGRAMDATA%\NetDiscTray" C:\Temp\decoy` 创建联接。启动托盘。随后删除联接并恢复原目录。
 5. 用默认所有者/ACL 创建 `%PROGRAMDATA%\NetDiscTray`（例如从不提权终端创建，或执行 `icacls "%PROGRAMDATA%\NetDiscTray" /grant *S-1-5-32-545:(OI)(CI)M`），然后启动托盘。之后还原快照。
+6. 重复第 4 步，但以 `--autostart`（登录任务传入的参数）启动可执行文件。之后删除联接并恢复原目录。
 
 预期：
 
@@ -491,6 +493,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 - 第 3 步：退出码 `0`，不弹提权提示；输出行读取状态日志并带 `observation=`；受保护目录内没有文件改动。
 - 第 4 步：弹出错误对话框说明数据目录不安全，并给出 `reparse_point`；进程退出码 `2`；`C:\Temp\decoy` 未被改动；不写日志或状态日志；不会在 `%LOCALAPPDATA%\NetDiscTray` 下生成回退目录。
 - 第 5 步：拒绝启动并给出失败的所有者或 ACL 检查项（`owner_not_protected`、`dacl_rights`、`dacl_rule_count` 等）；不接管目录、不修复其 ACL，进程退出码 `2`。
+- 第 6 步：进程退出码 `2`，不弹任何对话框；拒绝静默发生，不出现托盘图标，也不写日志或状态日志。
 
 记录：各目录的所有者与 SDDL、自检输出、每个否定用例的错误细节与退出码，并确认目录与诱饵目录未被改动。
 

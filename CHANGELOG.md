@@ -57,6 +57,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   whose `ToString` or `IFormattable.ToString` throws is recorded as
   `<unformattable>` without losing the event or the other fields, and a null
   field array is tolerated.
+- Startup preparation runs inside the top-level boundary, including the
+  protected-directory checks and log creation. An unexpected failure while
+  preparing either directory or opening the log is reported with an error dialog
+  (none with `--autostart`) and exits with code `2` instead of escaping before
+  the tray icon appears; the failure detail contains only exception type names,
+  never messages or paths.
 
 ### Security
 

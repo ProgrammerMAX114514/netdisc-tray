@@ -190,6 +190,9 @@ SeRestorePrivilege 与 SeSecurityPrivilege。创建后及之后每次启动，
 并回读 owner、DACL 与完整性标签。预置目录、联接、错误所有者、放宽的 ACL 或标签不符
 都会报错拒绝启动；托盘绝不接管目录、不自行修复 ACL、也不回退到用户可写路径。保留
 Users 只读是有意为之：非提权自检需要读取状态日志与日志。
+准备这两个目录与打开日志都在受控的启动边界内完成：准备目录或打开日志时的意外失败
+会转为失败结果，弹出错误对话框（传入 `--autostart` 时不弹）并以退出码 `2` 结束，而
+不是在托盘图标出现前崩溃。
 
 旧版本留在 `%LOCALAPPDATA%\NetDiscTray\state.json` 的日志视为不可信。
 `LegacyJournalMigrator` 先用 `StateJournal.Inspect` 校验，写入受保护副本并回读，
