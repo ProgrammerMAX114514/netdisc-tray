@@ -32,61 +32,57 @@ internal static class Program
             args,
             argument => string.Equals(argument, "--allow-remote", StringComparison.OrdinalIgnoreCase));
 
-        var storage = new WindowsStorageSecurity();
-        var root = ProtectedStorageLayout.EnsureDirectory(storage, AppPaths.RootDirectory);
+        FileAppLog? log = null;
 
-        if (!root.Succeeded)
-        {
-            return FailStorage(root.Detail, silent);
-        }
-
-        var logs = ProtectedStorageLayout.EnsureDirectory(storage, AppPaths.LogDirectory);
-
-        if (!logs.Succeeded)
-        {
-            return FailStorage(logs.Detail, silent);
-        }
-
-        using var log = new FileAppLog(AppPaths.LogDirectory);
-
-        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
-            log.LogError("app.unhandled", eventArgs.ExceptionObject as Exception);
-
-        TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
-        {
-            log.LogError("task.unobserved", eventArgs.Exception);
-            eventArgs.SetObserved();
-        };
-
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, eventArgs) => log.LogError("ui.unhandled", eventArgs.Exception);
-
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-
+        // Top level boundary: directory preparation, log creation and the tray
+        // itself all run inside this try. A failure before the log exists is
+        // still reported without it and returns a non-zero code instead of
+        // disappearing before a tray icon appears.
         try
         {
+            var storage = new WindowsStorageSecurity();
+            var preparation = StartupBootstrap.Prepare(
+                storage,
+                AppPaths.RootDirectory,
+                AppPaths.LogDirectory,
+                directory => new FileAppLog(directory));
+
+            if (!preparation.Succeeded)
+            {
+                return FailStartup(preparation.FailedStage, preparation.Detail, silent);
+            }
+
+            var appLog = preparation.Log!;
+            log = appLog;
+
+            AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+                appLog.LogError("app.unhandled", eventArgs.ExceptionObject as Exception);
+
+            TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
+            {
+                appLog.LogError("task.unobserved", eventArgs.Exception);
+                eventArgs.SetObserved();
+            };
+
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, eventArgs) => appLog.LogError("ui.unhandled", eventArgs.Exception);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
             using var guard = new SingleInstanceGuard(MutexName);
 
             if (!guard.IsFirstInstance)
             {
-                log.LogInfo("app.already_running");
+                appLog.LogInfo("app.already_running");
 
                 if (forceEnableAll)
                 {
-                    MessageBox.Show(
-                        Strings.ForceEnableAllNeedsExit,
-                        Strings.AppName,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                    TryShowMessage(Strings.ForceEnableAllNeedsExit, MessageBoxIcon.Information);
                 }
                 else if (!silent)
                 {
-                    MessageBox.Show(
-                        Strings.AlreadyRunning,
-                        Strings.AppName,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                    TryShowMessage(Strings.AlreadyRunning, MessageBoxIcon.Information);
                 }
 
                 return 1;
@@ -97,17 +93,13 @@ internal static class Program
                 AppPaths.StateFile,
                 AppPaths.LegacyBackupDirectory,
                 storage,
-                log);
+                appLog);
 
             if (migration.Outcome == LegacyMigrationOutcome.Failed)
             {
                 if (!silent)
                 {
-                    MessageBox.Show(
-                        Strings.LegacyJournalMigrationFailed,
-                        Strings.AppName,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error);
+                    TryShowMessage(Strings.LegacyJournalMigrationFailed, MessageBoxIcon.Error);
                 }
 
                 return 2;
@@ -115,22 +107,22 @@ internal static class Program
 
             var sessionProbe = new WindowsSessionProbe();
 
-            log.LogInfo(
+            appLog.LogInfo(
                 "app.start",
                 ("version", AppInfo.Version),
                 ("remote_session", sessionProbe.IsRemoteSession),
                 ("allow_remote", allowRemote));
 
-            var catalog = new WindowsAdapterCatalog(log);
-            var journal = new StateJournal(AppPaths.StateFile, log);
+            var catalog = new WindowsAdapterCatalog(appLog);
+            var journal = new StateJournal(AppPaths.StateFile, appLog);
             var processRunner = new ProcessRunner();
-            var switcher = new NetshAdapterSwitcher(processRunner, catalog, log);
-            var autostart = new AutostartManager(new WindowsTaskScheduler(), log);
+            var switcher = new NetshAdapterSwitcher(processRunner, catalog, appLog);
+            var autostart = new AutostartManager(new WindowsTaskScheduler(), appLog);
 
             // The coordinator outlives reconciliation: the tray menu calls the
             // same instance, so a click and a startup recovery can never run at
             // the same time.
-            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log, sessionProbe, allowRemote);
+            using var coordinator = new ToggleCoordinator(catalog, switcher, journal, appLog, sessionProbe, allowRemote);
 
             // Explicit escape hatch: enable every disabled physical adapter and
             // clear the journal, then exit without showing a tray. The exit code
@@ -139,7 +131,7 @@ internal static class Program
             {
                 var forced = coordinator.ForceEnableAllAsync().GetAwaiter().GetResult();
 
-                log.LogInfo(
+                appLog.LogInfo(
                     "app.force_enable_all",
                     ("state", forced.State.ToString()),
                     ("outcome", forced.Outcome.ToString()),
@@ -159,48 +151,68 @@ internal static class Program
 
             if (recovery.Outcome != ToggleOutcome.NothingToDo)
             {
-                log.LogInfo(
+                appLog.LogInfo(
                     "app.recovery",
                     ("outcome", recovery.Outcome.ToString()),
                     ("detail", recovery.Detail));
             }
 
-            using var context = new TrayApplicationContext(log, catalog, coordinator, autostart);
+            using var context = new TrayApplicationContext(appLog, catalog, coordinator, autostart);
             Application.Run(context);
 
-            log.LogInfo("app.stopped");
+            appLog.LogInfo("app.stopped");
             return 0;
         }
         catch (Exception exception)
         {
             // Top level boundary: an exception here must never escape as an
             // unhandled crash, because the tray icon would disappear silently.
-            log.LogError("app.start_failed", exception);
+            if (log is not null)
+            {
+                log.LogError("app.start_failed", exception);
+            }
 
             if (!silent)
             {
-                MessageBox.Show(
-                    Strings.StartupFailed,
-                    Strings.AppName,
-                    MessageBoxButtons.OK,
+                TryShowMessage(
+                    log is null ? Strings.StartupFailedNoLog : Strings.StartupFailed,
                     MessageBoxIcon.Error);
             }
 
             return 2;
         }
+        finally
+        {
+            log?.Dispose();
+        }
     }
 
-    private static int FailStorage(string? detail, bool silent)
+    private static int FailStartup(StartupStage stage, string? detail, bool silent)
     {
         if (!silent)
         {
-            MessageBox.Show(
-                Strings.StorageUnavailable(detail),
-                Strings.AppName,
-                MessageBoxButtons.OK,
+            TryShowMessage(
+                stage == StartupStage.Log ? Strings.LogUnavailable : Strings.StorageUnavailable(detail),
                 MessageBoxIcon.Error);
         }
 
         return 2;
+    }
+
+    private static void TryShowMessage(string message, MessageBoxIcon icon)
+    {
+        try
+        {
+            MessageBox.Show(
+                message,
+                Strings.AppName,
+                MessageBoxButtons.OK,
+                icon);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The fallback UI must not turn into a second unhandled failure; the
+            // non-zero exit code still reports that startup did not succeed.
+        }
     }
 }

@@ -65,6 +65,12 @@ internal static class Strings
 
     public const string StartupFailed = "NetDisc Tray could not start. See the log folder for details.";
 
+    public const string StartupFailedNoLog =
+        "NetDisc Tray could not start. Check that %ProgramData%\\NetDiscTray is writable by an administrator and the disk is not full, then start again.";
+
+    public const string LogUnavailable =
+        "NetDisc Tray could not start because its log file could not be opened. Check disk space and the permissions of %ProgramData%\\NetDiscTray\\logs, then start again.";
+
     public const string LegacyJournalMigrationFailed =
         "NetDisc Tray could not import the existing state journal into its protected data folder. The old journal was left in place; check disk space and folder permissions, then start again.";
 
