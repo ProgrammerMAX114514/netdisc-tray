@@ -72,8 +72,10 @@ makes a test pass.
    code and a re-read of the adapter state and never parses stdout. The output
    is captured for the log only.
 4. **Order of operations.** The state journal is written and flushed before the
-   first adapter is touched, and a failed write stops the operation. Do not
-   reorder that to save a round trip.
+   first adapter is touched, and a failed write stops the operation, returns the
+   state to `Connected` and reports `JournalWriteFailed`: nothing was touched, so
+   `Faulted` would point the next request at a journal that does not exist. Do
+   not reorder that to save a round trip.
 5. **Failure polarity is inverted in two places, and must stay inverted.**
    `FileAppLog` never throws for a runtime failure, because logging must not take
    the process down: its disposed flag and writer are guarded by the same lock,

@@ -197,6 +197,7 @@ Windows 会让被禁用的设备在重启后保持禁用。这个用例证明状
 
 下面这些路径由单元测试覆盖，列在这里是为了避免测试者把它们当成未测代码：
 
+- 在触碰任何网卡前状态日志写不进去（`toggle.journal_write_failed`）；状态保持已连接，下一次请求重试断网。
 - `netsh` 返回非零退出码，或返回后设备状态并未改变（`adapter.command_failed`、`adapter.state_not_observed`）。
 - 连接名里含引号或控制字符（`adapter.rejected`、`toggle.disable_rejected`）。
 - `netsh` 调用挂起超过超时（`adapter.timeout`）。

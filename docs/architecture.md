@@ -90,7 +90,8 @@ so.
    touching an adapter.
 2. Write the state journal and flush it to disk before touching any adapter. A
    journal that cannot be written stops the operation while the machine is still
-   online.
+   online: nothing is touched, the state returns to `Connected`, and the request
+   reports `JournalWriteFailed` so the user can retry.
    Before that, a disconnect checks the session: inside a Remote Desktop session
    the request returns `RemoteSessionBlocked`, logs `toggle.remote_session_blocked`
    and leaves the state and every adapter untouched, because disabling the

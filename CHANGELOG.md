@@ -44,6 +44,12 @@ versioning (`MAJOR.MINOR.PATCH`). Per-release notes live on the
   state carries no detail. A disconnected state keeps its own display when the
   observation is incomplete; only a connected state shows the query-failed
   display.
+- A disconnect that cannot write the state journal now clears any journal record
+  and returns to `Connected` with `JournalWriteFailed` instead of entering
+  `Faulted`. Nothing has been touched at that point, so the tray stays connected
+  and the next request retries the disconnect rather than trying to reconnect
+  from a journal that was never written. Every non-fatal journal write failure is
+  handled and logged as `toggle.journal_write_failed`.
 - `FileAppLog` checks and sets its disposed flag under the same lock as the
   writer, so a write that overlaps with `Dispose` cannot reopen the log after it
   was closed. Every write path catches non-fatal exceptions, including non-I/O

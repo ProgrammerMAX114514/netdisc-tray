@@ -35,6 +35,47 @@ public sealed class ToggleCoordinatorTests
     }
 
     [Fact]
+    public async Task JournalWriteFailureLeavesTheStateConnectedAndAllowsARetry()
+    {
+        using var directory = new TemporaryDirectory();
+        var log = new RecordingLog();
+        var catalog = new FakeCatalog();
+        var adapter = catalog.Add("Ethernet", enabled: true);
+        var switcher = new FakeSwitcher(catalog);
+        var blockedDirectory = Path.Combine(directory.Path, "blocked");
+        File.WriteAllText(blockedDirectory, "not a directory");
+        var journalPath = Path.Combine(blockedDirectory, "state.json");
+        var journal = new StateJournal(journalPath, log);
+
+        using var coordinator = new ToggleCoordinator(catalog, switcher, journal, log);
+
+        var result = await coordinator.DisconnectAsync();
+
+        Assert.Equal(ToggleOutcome.JournalWriteFailed, result.Outcome);
+        Assert.Equal(ToggleState.Connected, result.State);
+        Assert.Equal(ToggleState.Connected, coordinator.State);
+        Assert.True(adapter.Enabled);
+        Assert.Empty(switcher.Calls);
+        Assert.False(journal.Exists);
+        Assert.False(File.Exists(journalPath));
+        Assert.True(log.Contains("toggle.journal_write_failed"));
+        Assert.False(log.Contains("toggle.disconnected"));
+
+        // The failure must not leave the coordinator in Faulted: Faulted would
+        // send the next click to Reconnect with no journal to read. Removing the
+        // blocker lets the same request succeed.
+        File.Delete(blockedDirectory);
+
+        var retry = await coordinator.ToggleAsync();
+
+        Assert.Equal(ToggleOutcome.Completed, retry.Outcome);
+        Assert.Equal(ToggleState.Disconnected, retry.State);
+        Assert.False(adapter.Enabled);
+        Assert.Single(switcher.Calls);
+        Assert.True(journal.Exists);
+    }
+
+    [Fact]
     public async Task DisconnectLeavesExcludedAdaptersAlone()
     {
         using var directory = new TemporaryDirectory();

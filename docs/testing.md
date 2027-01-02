@@ -269,6 +269,9 @@ other field content cannot inject a field or start a new line.
 The paths below are covered by unit tests and are listed here so a tester does
 not mistake them for untested code:
 
+- The state journal cannot be written before any adapter is touched
+  (`toggle.journal_write_failed`); the state stays connected and the next
+  request retries the disconnect.
 - `netsh` returning a non-zero exit code, or the state not changing after it
   returns (`adapter.command_failed`, `adapter.state_not_observed`).
 - A connection name containing a quote or a control character
